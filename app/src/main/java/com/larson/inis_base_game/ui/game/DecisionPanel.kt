@@ -507,7 +507,7 @@ private fun PlacementBuilder(state: GameState, wizard: PlayWizard, ui: GameUiCon
                 .map { it.id },
             4, 99,
         )
-        else -> Triple(emptyList(), 0, 0)
+        else -> Triple(emptyList<Int>(), 0, 0)
     }
     val placed = ui.placements.sumOf { it.count }
     Text(
