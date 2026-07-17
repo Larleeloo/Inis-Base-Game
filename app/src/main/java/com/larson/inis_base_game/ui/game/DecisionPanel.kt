@@ -537,7 +537,7 @@ private fun PlacementBuilder(state: GameState, wizard: PlayWizard, ui: GameUiCon
                 else -> capPer
             }
             if (placed < minOf(capTotal, reserve) && (current?.count ?: 0) < perCap) {
-                ui.placements.remove(current)
+                if (current != null) ui.placements.remove(current)
                 ui.placements.add(Placement(tapped, (current?.count ?: 0) + 1))
             }
         }
@@ -612,7 +612,7 @@ fun MoveBuilder(
             val moved = ui.moves.sumOf { it.count }
             if (moved < maxTotal) {
                 val existing = ui.moves.firstOrNull { it.from == from && it.to == dest }
-                ui.moves.remove(existing)
+                if (existing != null) ui.moves.remove(existing)
                 ui.moves.add(ClanMove(from, dest, (existing?.count ?: 0) + 1))
             }
             ui.moveFrom = null

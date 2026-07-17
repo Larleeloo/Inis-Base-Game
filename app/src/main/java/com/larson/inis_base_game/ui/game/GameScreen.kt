@@ -487,7 +487,7 @@ private fun onBoardTap(
             val placed = ui.placements.sumOf { it.count }
             if (placed < needed) {
                 val existing = ui.placements.firstOrNull { it.territory == id }
-                ui.placements.remove(existing)
+                if (existing != null) ui.placements.remove(existing)
                 ui.placements.add(Placement(id, (existing?.count ?: 0) + 1))
             }
         }
