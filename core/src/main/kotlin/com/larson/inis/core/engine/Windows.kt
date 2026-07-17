@@ -51,12 +51,15 @@ object Windows {
 
             TriskelTrigger.AFTER_YOUR_EPIC_CARD ->
                 if (p == w.aboutPlayer && w.aboutCard != "epic_the_dagda") {
+                    // Stone Circle / Master Craftsman redirect the discard, so the card
+                    // must actually be in the Epic discard (not e.g. an active Cauldron).
+                    val inDiscard = w.aboutCard != null && w.aboutCard in state.epicDiscard
                     has("adv_forest", "adv_stone_circle", "master_craftsman").filter {
                         when (it) {
-                            "adv_stone_circle" -> state.territories.any {
-                                t ->
+                            "adv_stone_circle" -> inDiscard && state.territories.any { t ->
                                 t.tile == TileType.STONE_CIRCLE && t.present(p)
                             }
+                            "master_craftsman" -> inDiscard
                             else -> true
                         }
                     }

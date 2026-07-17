@@ -195,6 +195,17 @@ object Engine {
                 continue
             }
 
+            // The play stack outranks removals: a reaction card played against a pending
+            // removal (Diarmuid, Dagda's Club/Cauldron) must resolve before the removal
+            // finalizes. Wrap-ups in turn wait for removals/tolls/clashes (fall-through).
+            if (st.playStack.isNotEmpty()) {
+                val next = processStack(st)
+                if (next != null) {
+                    st = next
+                    continue
+                }
+            }
+
             if (st.pendingRemovals.isNotEmpty()) {
                 st = processRemovalHead(st)
                 continue
@@ -203,15 +214,6 @@ object Engine {
             if (st.pendingTolls.isNotEmpty()) {
                 st = processTollHead(st)
                 continue
-            }
-
-            if (st.playStack.isNotEmpty()) {
-                val next = processStack(st)
-                if (next != null) {
-                    st = next
-                    continue
-                }
-                // Season play waiting for its clashes: fall through to the clash machine.
             }
 
             if (st.clash != null) {
@@ -409,12 +411,11 @@ object Engine {
             return CardEffects.resolve(st, top)
         }
 
-        // RESOLVED: a Season play must wait for its clashes to finish before wrap-up.
-        if (top.isSeasonPlay &&
-            (st.clash != null || st.pendingClashes.isNotEmpty())
-        ) {
-            return null
-        }
+        // RESOLVED: wrap-up waits until the card's own consequences have drained —
+        // removals/tolls for any card, plus clashes for Season plays ("after you play a
+        // Season card" fires only once its clashes are fully resolved).
+        if (st.pendingRemovals.isNotEmpty() || st.pendingTolls.isNotEmpty()) return null
+        if (top.isSeasonPlay && (st.clash != null || st.pendingClashes.isNotEmpty())) return null
         return finalizeCard(st, top)
     }
 

@@ -26,8 +26,10 @@ data class Removal(val player: PlayerId, val count: Int = 1)
  */
 @Serializable
 data class Targets(
-    /** Named choice between effect modes/options ("attack", "withdraw", "discard", …). */
+    /** Named choice between decision options ("play", "pass", "attack", "discard", …). */
     val option: String? = null,
+    /** Card-effect mode where a card has several ("place"/"replace", "flip", …). */
+    val mode: String? = null,
     val territory: TerritoryId? = null,
     val territories: List<TerritoryId>? = null,
     val player: PlayerId? = null,

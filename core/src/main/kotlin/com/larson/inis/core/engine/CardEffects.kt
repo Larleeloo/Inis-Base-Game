@@ -93,7 +93,7 @@ object CardEffects {
             "new_alliance" -> {
                 val terr = t.territory ?: throw IllegalActionException("Choose a territory")
                 require2(state.territory(terr).present(p)) { "You are not present there" }
-                when (t.option) {
+                when (t.mode) {
                     "place" -> require2(state.player(p).reserve > 0) { "No clans in reserve" }
                     "replace" -> {
                         require2(state.player(p).reserve > 0) {
@@ -430,7 +430,7 @@ object CardEffects {
 
             "new_alliance" -> {
                 val terr = t.territory!!
-                if (t.option == "place") {
+                if (t.mode == "place") {
                     st.placeClans(p, terr, 1)
                 } else {
                     val opp = t.player!!
@@ -600,10 +600,12 @@ object CardEffects {
                 val justDrawn = played.aboutCard
                 val (extra, st2) = st.drawEpicRaw(1)
                 st = st2
-                if (extra.isEmpty() || justDrawn == null) {
-                    st
-                } else {
-                    st.issueDecision { id ->
+                when {
+                    extra.isEmpty() -> st
+                    justDrawn == null ->
+                        // No tracked original (deck was empty then): keep the new card.
+                        st.addToHand(p, extra.first())
+                    else -> st.issueDecision { id ->
                         PendingDecision.ChooseCard(
                             id = id, player = p,
                             prompt = "${CardDefs[played.card].name}: keep one of the two cards.",
@@ -653,11 +655,14 @@ object CardEffects {
 
             "adv_stone_circle" -> {
                 val about = played.aboutCard!!
-                val circle = st.territories.first { it.tile == TileType.STONE_CIRCLE }
-                st = st.removeClansToReserve(p, circle.id, 1)
-                st = st.copy(epicDiscard = st.epicDiscard - about).addToHand(p, about)
-                st = markRedirected(st, about)
-                st.log("${st.playerName(p)} reclaims an Epic Tale at the Stone Circle.")
+                if (about !in st.epicDiscard) {
+                    st // the card never reached the discard (defensive)
+                } else {
+                    val circle = st.territories.first { it.tile == TileType.STONE_CIRCLE }
+                    st = st.removeClansToReserve(p, circle.id, 1)
+                    st = st.copy(epicDiscard = st.epicDiscard - about).addToHand(p, about)
+                    st.log("${st.playerName(p)} reclaims an Epic Tale at the Stone Circle.")
+                }
             }
 
             "adv_forest" -> st.drawEpic(p).second
@@ -786,18 +791,19 @@ object CardEffects {
             }
 
             "epic_diarmuid_and_grainne" -> {
-                val removal = st.pendingRemovals.first()
+                val removal = st.pendingRemovals.firstOrNull()
+                    ?: return st // defensive: the removal disappeared
                 st = st.copy(pendingRemovals = st.pendingRemovals.drop(1))
-                st = st.updateTerritory(removal.territory) {
-                    it.copy(clans = (it.clans + (p to it.clansOf(p) - 1)).filterValues { v -> v > 0 })
-                }
                 val choices = st.territories
                     .filter { it.id != removal.territory && it.present(p) }
                     .map { it.id }
                 if (choices.isEmpty()) {
-                    // Nowhere to flee: the clan returns to the reserve after all.
-                    st.updatePlayer(p) { it.copy(reserve = it.reserve + 1) }
+                    // Nowhere to flee: the clan is removed after all.
+                    st.updateTerritory(removal.territory) {
+                        it.copy(clans = (it.clans + (p to it.clansOf(p) - 1)).filterValues { v -> v > 0 })
+                    }.updatePlayer(p) { it.copy(reserve = it.reserve + 1) }
                 } else {
+                    // The clan stays on the board until its destination is chosen.
                     st.issueDecision { id ->
                         PendingDecision.ChooseTerritory(
                             id = id, player = p,
@@ -805,6 +811,7 @@ object CardEffects {
                                 "you are present.",
                             purpose = Purpose.DIARMUID_PLACE,
                             choices = choices,
+                            about = removal.territory,
                         )
                     }
                 }
@@ -859,7 +866,7 @@ object CardEffects {
             "epic_manannans_horses" -> st.applyMoves(p, t.moves ?: emptyList(), mayClash = true)
 
             "epic_morrigan" -> {
-                if (t.option == "flip") {
+                if (t.mode == "flip") {
                     st = st.copy(clockwise = !st.clockwise)
                     st = st.log("The Morrigan flips the Flock of Crows.")
                     st = AssemblyPhase.gatesOfTirNaNog(st)
@@ -1059,7 +1066,7 @@ object CardEffects {
                     }
 
             Purpose.CATHBAD_SET_ASIDE ->
-                st.copy(setAsideAction = card)
+                st.copy(setAsideAction = card, actionDeck = st.actionDeck - card)
                     .log("An Action card is quietly set aside (CathBad's Word).")
 
             Purpose.MASTER_CRAFTSMAN_DISCARD -> {
@@ -1090,9 +1097,14 @@ object CardEffects {
         return when (d.purpose) {
             Purpose.VALLEY_PLACE -> st.placeClans(p, terr, 1)
 
-            Purpose.DIARMUID_PLACE ->
-                st.updateTerritory(terr) { it.copy(clans = it.clans + (p to it.clansOf(p) + 1)) }
+            Purpose.DIARMUID_PLACE -> {
+                // Move the rescued clan directly (no clash, no toll — it is "placed").
+                val source = d.about!!
+                st.updateTerritory(source) {
+                    it.copy(clans = (it.clans + (p to it.clansOf(p) - 1)).filterValues { v -> v > 0 })
+                }.updateTerritory(terr) { it.copy(clans = it.clans + (p to it.clansOf(p) + 1)) }
                     .log("The clan escapes to ${st.territory(terr).tile.displayName}.")
+            }
 
             Purpose.DEIRDRE_REMOVE -> st.copy(
                 pendingRemovals = st.pendingRemovals + PendingRemoval(p, terr, "effect"),

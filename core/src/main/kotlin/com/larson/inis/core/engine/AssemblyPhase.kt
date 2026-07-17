@@ -16,6 +16,7 @@ object AssemblyPhase {
 
     /** Starts a new round's Assembly. */
     fun begin(state: GameState): GameState {
+        // All Action cards are gathered back into the deck for the new round.
         var st = state.copy(
             phase = Phase.ASSEMBLY,
             round = state.round + 1,
@@ -23,7 +24,7 @@ object AssemblyPhase {
             cathbadPlayer = null,
             draft = null,
             setAsideAction = null,
-            actionDeck = emptyList(),
+            actionDeck = CardDefs.actionDeck(state.playerCount),
             actionDiscard = emptyList(),
             turnEndStage = 0,
             nextTurnOverride = null,
@@ -130,11 +131,14 @@ object AssemblyPhase {
         st = st.log("The Gates of Tír Na Nóg stir as the crows change course.")
         for (p in present) {
             st = st.copy(pendingRemovals = st.pendingRemovals + PendingRemoval(p, gates.id, "gates"))
-            val (_, st2) = st.drawEpic(p)
+            val (drawn, st2) = st.drawEpic(p)
             st = st2
             // Gates Advantage: "when resolving the Gates' territory effect: draw 1 more…"
             st = st.queueWindow(
-                QueuedWindow(TriskelTrigger.GATES_EFFECT, listOf(p), aboutPlayer = p, territory = gates.id),
+                QueuedWindow(
+                    TriskelTrigger.GATES_EFFECT, listOf(p),
+                    aboutCard = drawn, aboutPlayer = p, territory = gates.id,
+                ),
             )
         }
         return st
@@ -143,15 +147,15 @@ object AssemblyPhase {
     /** Step 5: shuffle Action cards, set one aside, deal, and open the draft. */
     fun dealAndDraft(state: GameState): GameState {
         var st = state.copy(assemblyStep = 3)
-        val fullDeck = CardDefs.actionDeck(st.playerCount)
 
-        // Set-aside: chosen by CathBad's Word, otherwise random.
-        var pool = fullDeck
+        // The pool is the deck as prepared at Assembly start (already missing the
+        // set-aside if CathBad's Word chose one).
+        var pool = st.actionDeck
         if (st.setAsideAction == null) {
             val (aside, st2) = st.withRandom { rng -> pool.random(rng) }
             st = st2.copy(setAsideAction = aside)
+            pool = pool - aside
         }
-        pool = pool - st.setAsideAction!!
 
         val (shuffled, st3) = st.withRandom { rng -> pool.shuffled(rng) }
         st = st3

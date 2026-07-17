@@ -184,6 +184,9 @@ internal fun GameState.effectiveChieftain(id: TerritoryId): PlayerId? {
 
 // -------------------------------------------------------------------- Victory
 
+/** Public probe used by the UI and tests. */
+fun victoryConditionsMetOf(state: GameState, p: PlayerId): Int = state.victoryConditionsMet(p)
+
 /**
  * Number of victory conditions [p] currently meets, spending Deed tokens optimally
  * (each Deed adds 1 toward a single condition per check).

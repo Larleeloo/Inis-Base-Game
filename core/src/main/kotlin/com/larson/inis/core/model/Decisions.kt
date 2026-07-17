@@ -171,6 +171,8 @@ sealed class PendingDecision {
         val purpose: String,
         val choices: List<TerritoryId>,
         val optional: Boolean = false,
+        /** Context territory (e.g. where Diarmuid's rescued clan comes from). */
+        val about: TerritoryId? = null,
     ) : PendingDecision()
 
     /** Choose one player from [choices]. */
