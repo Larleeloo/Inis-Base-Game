@@ -38,6 +38,9 @@ android {
 
 dependencies {
 
+    implementation(project(":core"))
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
     implementation("androidx.activity:activity-compose:1.13.0")
