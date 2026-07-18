@@ -66,13 +66,17 @@ object Setup {
         val startTiles = tiles.take(n)
         val positions = BoardLayout.initialPositions(n)
         val adjacency = BoardLayout.initialAdjacency(n)
+        var sanctuarySupply = st.sanctuarySupply
         val territories = startTiles.mapIndexed { i, tile ->
+            val startingSanctuary = tile.startsWithSanctuary && sanctuarySupply > 0
+            if (startingSanctuary) sanctuarySupply--
             Territory(
                 id = i + 1,
                 tile = tile,
                 adjacent = adjacency[i].map { it + 1 }.toSet(),
                 x = positions[i].first,
                 y = positions[i].second,
+                sanctuaries = if (startingSanctuary) 1 else 0,
             )
         }
         var advantage = st.advantage
@@ -84,7 +88,11 @@ object Setup {
             tileStack = tiles.drop(n),
             nextTerritoryId = n + 1,
             advantage = advantage,
+            sanctuarySupply = sanctuarySupply,
         )
+        for (t in territories.filter { it.sanctuaries > 0 }) {
+            st = st.log("${t.tile.displayName} begins play with a Sanctuary.")
+        }
 
         // Random Brenn, random initial turn direction.
         val (brenn, st3) = st.withRandom { rng -> rng.nextInt(n) }

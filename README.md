@@ -32,17 +32,24 @@ The rules engine tests run with `./gradlew :core:test` (pure JVM, no emulator ne
 The engine implements the full base game: Assembly (Brenn, victory check, Advantage
 cards, Flock of Crows, card draft — including the 2-player double-draft variant),
 Seasons with complete Triskel reaction timing (Geis on full declarations, The Dagda,
-reaction windows only offered to players who actually hold a matching card), clashes
+reaction windows only offered to players who actually hold a matching card — except
+the Geis window, which is offered to every opponent at once behind a 45-second
+anonymous timer so nobody can tell who holds it), clashes
 (Citadels step, attack/withdraw/epic maneuvers, ending by agreement, Dagda's
 Cauldron), the printed territory effects (Swamp, Mountains toll, Gates of Tír Na Nóg
 on turn-direction changes), Deeds as victory wilds, Pretender tokens and the Brenn
 tiebreak. Designer clarifications (partial card effects, "replace is not remove",
 Tale of Cuchulain "up to 2", Salt Mine/Cove give-backs, Hills vs Iron Mine, …) are
-baked in.
+baked in. House rule (per the game owner): the Gates of Tír Na Nóg and the Stone
+Circle enter play with 1 Sanctuary already built.
 
 Territory tiles connect through an explicit adjacency graph: when a new territory is
 placed (Exploration, Tailtu's Land), the placing player chooses which existing
-territories it touches — 2 up to the physical maximum of 7.
+territories it touches — 2 up to the physical maximum of 7. Because the graph is
+free-form, tiles are drawn as circles joined by roads rather than as interlocking
+hex tiles; tap any territory for its details, and long-press-drag a tile to
+rearrange the board locally (the arrangement is cosmetic, never synced — the
+connections follow the tile).
 
 ## Hidden information
 

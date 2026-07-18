@@ -261,9 +261,11 @@ object LegalActions {
             }
 
             is PendingDecision.TriskelWindow ->
-                if (rng.nextInt(3) == 0) {
+                if (decision.cards.isNotEmpty() && rng.nextInt(3) == 0) {
                     Targets(option = "play", card = decision.cards.random(rng))
                 } else {
+                    // Anonymous (Geis) windows offer a decision even to players with
+                    // nothing to play; declining is always legal.
                     Targets.option("decline")
                 }
 

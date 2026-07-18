@@ -52,6 +52,7 @@ class HotSeatSession(
         val current = stateFlow.value ?: return
         try {
             val next = Engine.apply(current, actor, action)
+            if (next === current) return // no-op (e.g. a stale reaction-window timeout)
             stateFlow.value = next
             onPersist(next)
         } catch (e: IllegalActionException) {
@@ -125,6 +126,7 @@ class OnlineSession(
             errorFlow.value = e.message
             return
         }
+        if (next === current) return // no-op (e.g. a stale reaction-window timeout)
 
         when (val result = withContext(Dispatchers.IO) { client.put(code, version, next) }) {
             is NetResult.Ok -> {

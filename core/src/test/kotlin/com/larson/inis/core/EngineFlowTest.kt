@@ -20,8 +20,17 @@ class EngineFlowTest {
             assertEquals(n, st.territories.size, "one starting tile per player")
             assertEquals(16 - n, st.tileStack.size)
             assertNotNull(st.capital, "Capital placed")
-            assertEquals(1, st.capital!!.sanctuaries, "Capital comes with a Sanctuary")
-            assertEquals(8, st.sanctuarySupply, "one Sanctuary used")
+            val capitalStarting = if (st.capital!!.tile.startsWithSanctuary) 1 else 0
+            assertEquals(
+                1 + capitalStarting, st.capital!!.sanctuaries,
+                "Capital comes with a Sanctuary (plus the tile's own starting one)",
+            )
+            // Gates of Tír Na Nóg and the Stone Circle begin play with a Sanctuary.
+            val startingSanctuaries = st.territories.count { it.tile.startsWithSanctuary }
+            for (t in st.territories.filter { it.tile.startsWithSanctuary && !it.hasCapital }) {
+                assertEquals(1, t.sanctuaries, "${t.tile} starts with a Sanctuary")
+            }
+            assertEquals(8 - startingSanctuaries, st.sanctuarySupply, "Sanctuary supply drawn down")
             // Everyone placed two clans.
             for (p in 0 until n) {
                 assertEquals(10, st.player(p).reserve)

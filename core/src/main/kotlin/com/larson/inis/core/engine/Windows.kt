@@ -149,14 +149,55 @@ object Windows {
     }
 
     /**
+     * True for windows that must not reveal which player is being offered a reaction:
+     * the Geis window after an Action card is declared. These are offered to every
+     * listed player at once (with a client-side 45s timer) instead of one at a time.
+     */
+    fun isAnonymous(w: QueuedWindow): Boolean = w.trigger == TriskelTrigger.ACTION_DECLARED
+
+    /** The head window, if it is an anonymous one currently offered as decisions. */
+    fun activeAnonymousWindow(state: GameState): QueuedWindow? {
+        val w = state.windowQueue.firstOrNull() ?: return null
+        if (!isAnonymous(w)) return null
+        if (state.decisions.isEmpty()) return null
+        if (state.decisions.any { it !is PendingDecision.TriskelWindow }) return null
+        return w
+    }
+
+    /**
      * Offers the head window: finds the first player in its offer list with a legal
      * reaction and issues a TriskelWindow decision for them; drops entries nobody can
      * use. Returns the updated state (either a decision was issued or the queue drained).
+     *
+     * Anonymous windows (Geis) are offered to every player in the offer list at the same
+     * time — including players with nothing to play — so observers cannot tell who holds
+     * the reaction card. If nobody can react at all, the window is skipped silently.
      */
     fun offerNext(state: GameState): GameState {
         var st = state
         while (st.windowQueue.isNotEmpty()) {
             val w = st.windowQueue.first()
+
+            if (isAnonymous(w)) {
+                val anyoneCanReact = w.offer.any { playableReactions(st, it, w).isNotEmpty() }
+                if (!anyoneCanReact) {
+                    st = st.copy(windowQueue = st.windowQueue.drop(1))
+                    continue
+                }
+                var st2 = st
+                val decisions = w.offer.map { p ->
+                    val (id, next) = st2.allocDecisionId()
+                    st2 = next
+                    PendingDecision.TriskelWindow(
+                        id = id, player = p,
+                        prompt = windowPrompt(st2, w),
+                        trigger = w.trigger,
+                        cards = playableReactions(st2, p, w),
+                    )
+                }
+                return st2.copy(decisions = decisions)
+            }
+
             var offer = w.offer
             while (offer.isNotEmpty()) {
                 val p = offer.first()
@@ -184,7 +225,8 @@ object Windows {
 
     private fun windowPrompt(state: GameState, w: QueuedWindow): String = when (w.trigger) {
         TriskelTrigger.ACTION_DECLARED ->
-            "${state.playerName(w.aboutPlayer ?: 0)} plays an Action card. React?"
+            "${state.playerName(w.aboutPlayer ?: 0)} plays an Action card. " +
+                "Anyone may respond with Geis before the window closes."
         TriskelTrigger.ACTION_RESOLVED -> "An Action card was resolved. React?"
         TriskelTrigger.AFTER_YOUR_SEASON_CARD -> "You played a Season card. React?"
         TriskelTrigger.AFTER_YOUR_EPIC_CARD -> "You played an Epic Tale card. React?"

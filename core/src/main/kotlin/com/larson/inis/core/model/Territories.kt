@@ -61,4 +61,7 @@ enum class TileType(
 
     /** Reacts to the turn direction changing. */
     val hasTurnDirectionEffect: Boolean get() = this == GATES_OF_TIR_NA_NOG
+
+    /** Enters play with 1 Sanctuary already built (house rule confirmed by the game owner). */
+    val startsWithSanctuary: Boolean get() = this == GATES_OF_TIR_NA_NOG || this == STONE_CIRCLE
 }
