@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.larson.inis.core.data.CardDefs
 import com.larson.inis.core.engine.LegalActions
 import com.larson.inis.core.engine.Windows
 import com.larson.inis.core.engine.victoryConditionsMetOf
@@ -63,6 +64,16 @@ import kotlinx.coroutines.launch
 /** How long the anonymous Geis reaction window stays open before the game moves on. */
 const val GEIS_WINDOW_MILLIS = 45_000L
 
+/**
+ * An action waiting for the player's explicit "Confirm" before it is submitted to the
+ * engine, so a stray tap never commits a move by itself.
+ */
+class PendingConfirmation(
+    val description: String,
+    val onCancel: (() -> Unit)? = null,
+    val onConfirm: () -> Unit,
+)
+
 /** Transient selection state shared between the board, hand and decision panel. */
 class GameUiController(
     private val scope: CoroutineScope,
@@ -83,6 +94,15 @@ class GameUiController(
     var boardTapSink: ((Int) -> Unit)? = null
     var boardHighlights by mutableStateOf<Set<Int>>(emptySet())
     var reveal by mutableStateOf<Pair<String, List<CardId>>?>(null)
+    var pendingConfirmation by mutableStateOf<PendingConfirmation?>(null)
+
+    fun requestConfirmation(
+        description: String,
+        onCancel: (() -> Unit)? = null,
+        onConfirm: () -> Unit,
+    ) {
+        pendingConfirmation = PendingConfirmation(description, onCancel, onConfirm)
+    }
 
     fun togglePickedCard(card: CardId) {
         if (card in pickedCards) pickedCards.remove(card) else pickedCards.add(card)
@@ -105,17 +125,26 @@ class GameUiController(
     fun answer(targets: Targets) {
         val id = decisionId ?: return
         val seat = actingSeat
-        clearSelections()
-        scope.launch { session.submit(seat, GameAction.Answer(id, targets)) }
+        requestConfirmation(describeAnswer(targets)) { submitAnswer(seat, id, targets) }
     }
 
     fun submitWizard(targets: Targets) {
         val w = wizard ?: return
-        // Peeking cards resolve reveals client-side (trust model).
-        if (w.card == "scouts_spies") {
-            targets.player?.let { revealActionHand(it) }
+        val id = decisionId ?: return
+        val seat = actingSeat
+        // Peeking cards resolve reveals client-side (trust model); the reveal only
+        // happens once the play is confirmed. Cancelling abandons the whole play:
+        // READY-step wizards auto-submit, so there is no earlier step to return to.
+        val peekTarget = if (w.card == "scouts_spies") targets.player else null
+        requestConfirmation(describeAnswer(targets), onCancel = { clearSelections() }) {
+            peekTarget?.let { revealActionHand(it) }
+            submitAnswer(seat, id, targets)
         }
-        answer(targets)
+    }
+
+    private fun submitAnswer(seat: PlayerId, id: Long, targets: Targets) {
+        clearSelections()
+        scope.launch { session.submit(seat, GameAction.Answer(id, targets)) }
     }
 
     fun cancelWizard() {
@@ -124,8 +153,83 @@ class GameUiController(
 
     fun playMoor(opponent: PlayerId) {
         val seat = actingSeat
-        revealEpicHand(opponent)
-        scope.launch { session.submit(seat, GameAction.PlayMoor(opponent)) }
+        val name = session.state.value?.players?.getOrNull(opponent)?.name ?: "that player"
+        requestConfirmation("Play Moor and look at $name's Epic Tale cards.") {
+            revealEpicHand(opponent)
+            scope.launch { session.submit(seat, GameAction.PlayMoor(opponent)) }
+        }
+    }
+
+    /** Human-readable summary of an answer, shown in the confirmation dialog. */
+    private fun describeAnswer(targets: Targets): String {
+        val st = session.state.value
+        fun territoryName(id: Int) =
+            st?.territories?.firstOrNull { it.id == id }?.tile?.displayName ?: "a territory"
+        fun playerName(p: Int) = st?.players?.getOrNull(p)?.name ?: "a player"
+        fun cardName(c: CardId) = runCatching { CardDefs[c].name }.getOrDefault(c)
+        fun movesSummary(moves: List<ClanMove>) =
+            if (moves.size == 1) {
+                val m = moves.first()
+                "move ${m.count} clan(s) from ${territoryName(m.from)} " +
+                    "to ${territoryName(m.to)}"
+            } else {
+                "move ${moves.sumOf { it.count }} clan(s)"
+            }
+        fun placementsSummary(placements: List<Placement>) =
+            "place ${placements.sumOf { it.count }} clan(s) in " +
+                placements.joinToString { territoryName(it.territory) }
+
+        val head = when (targets.option) {
+            "play" -> "Play ${targets.card?.let { cardName(it) } ?: "a card"}"
+            "pass" -> "Pass"
+            "pretender" -> "Take the Pretender token"
+            "decline" -> "Decline"
+            "attack" -> "Attack ${targets.player?.let { playerName(it) } ?: "an opponent"}"
+            "withdraw" -> "Withdraw"
+            "epic" -> "Use ${targets.card?.let { cardName(it) } ?: "an Epic Tale"}"
+            "propose_end" -> "Propose to end the clash"
+            "agree" -> "Agree to end the clash"
+            "refuse" -> "Refuse to end the clash"
+            "discard" -> "Discard ${targets.card?.let { cardName(it) } ?: "an Action card"}"
+            "remove" -> "Remove an exposed clan"
+            "shelter" -> "Shelter a clan"
+            null -> when {
+                targets.territory != null -> "Choose ${territoryName(targets.territory!!)}"
+                targets.player != null -> "Choose ${playerName(targets.player!!)}"
+                targets.card != null -> "Choose ${cardName(targets.card!!)}"
+                targets.cards != null ->
+                    "Keep ${targets.cards!!.joinToString { cardName(it) }}"
+                targets.adjacency != null -> "Place the new territory"
+                targets.moves != null ->
+                    movesSummary(targets.moves!!).replaceFirstChar { it.uppercase() }
+                targets.placements != null ->
+                    placementsSummary(targets.placements!!).replaceFirstChar { it.uppercase() }
+                targets.count != null -> "Return ${targets.count} clan(s) to your reserve"
+                else -> "Take this action"
+            }
+            else -> targets.option!!.replace('_', ' ').replaceFirstChar { it.uppercase() }
+        }
+
+        val details = buildList {
+            if (targets.option != null) {
+                targets.territory?.let { add("in ${territoryName(it)}") }
+                if (targets.option == "play") {
+                    targets.player?.let { add("targeting ${playerName(it)}") }
+                }
+                targets.moves?.takeIf { it.isNotEmpty() }?.let { add(movesSummary(it)) }
+                targets.placements?.takeIf { it.isNotEmpty() }
+                    ?.let { add(placementsSummary(it)) }
+                targets.cards?.takeIf { it.isNotEmpty() }
+                    ?.let { cs -> add("discarding ${cs.joinToString { cardName(it) }}") }
+            }
+            targets.removals?.takeIf { it.isNotEmpty() }?.let { rs ->
+                add("removing ${rs.joinToString { "${it.count} of ${playerName(it.player)}" }}")
+            }
+            targets.adjacency?.let { adj ->
+                add("touching ${adj.joinToString { territoryName(it) }}")
+            }
+        }
+        return if (details.isEmpty()) "$head." else "$head, ${details.joinToString(", ")}."
     }
 
     private fun revealActionHand(p: PlayerId) {
@@ -217,7 +321,16 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
     val geisRemaining = geisDeadline?.let { ((it - geisNow + 999) / 1000).coerceAtLeast(0) }
 
     Column(Modifier.fillMaxSize()) {
-        StatusBar(st, viewSeat, onExit, onToggleLog = { showLog = !showLog })
+        StatusBar(
+            st,
+            viewSeat,
+            onExit = {
+                ui.requestConfirmation("Leave the game and return to the main menu.") {
+                    onExit()
+                }
+            },
+            onToggleLog = { showLog = !showLog },
+        )
 
         Box(
             Modifier
@@ -263,11 +376,20 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
                 mySeat = mySeat,
                 remainingSeconds = geisRemaining ?: (GEIS_WINDOW_MILLIS / 1000),
                 onAnswer = { seat, decisionId, targets ->
-                    scope.launch { session.submit(seat, GameAction.Answer(decisionId, targets)) }
+                    val desc = if (targets.option == "play") {
+                        "Play Geis to cancel the Action card."
+                    } else {
+                        "Decline to respond."
+                    }
+                    ui.requestConfirmation(desc) {
+                        scope.launch { session.submit(seat, GameAction.Answer(decisionId, targets)) }
+                    }
                 },
                 onCloseNow = {
-                    scope.launch {
-                        session.submit(anonWindow.aboutPlayer ?: st.turnPlayer, GameAction.WindowTimeout)
+                    ui.requestConfirmation("Close the reaction window and continue the game.") {
+                        scope.launch {
+                            session.submit(anonWindow.aboutPlayer ?: st.turnPlayer, GameAction.WindowTimeout)
+                        }
                     }
                 },
             )
@@ -299,6 +421,29 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
         } else {
             TerritoryDetailsDialog(st, territory) { detailTerritory = null }
         }
+    }
+
+    ui.pendingConfirmation?.let { pending ->
+        AlertDialog(
+            onDismissRequest = {
+                ui.pendingConfirmation = null
+                pending.onCancel?.invoke()
+            },
+            title = { Text("Confirm action") },
+            text = { Text(pending.description) },
+            confirmButton = {
+                TextButton(onClick = {
+                    ui.pendingConfirmation = null
+                    pending.onConfirm()
+                }) { Text("Confirm") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    ui.pendingConfirmation = null
+                    pending.onCancel?.invoke()
+                }) { Text("Cancel") }
+            },
+        )
     }
 
     ui.reveal?.let { (title, cards) ->

@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -160,62 +161,66 @@ fun InisApp(modifier: Modifier = Modifier) {
         }
     }
 
-    when (val screen = nav) {
-        Nav.Home -> HomeScreen(
-            store = store,
-            onNewLocal = { nav = Nav.NewLocal },
-            onOnline = { nav = Nav.Online },
-            onSettings = { nav = Nav.Settings },
-            onResume = { resume(it) },
-            onDelete = { store.delete(it) },
-        )
+    // The modifier carries the Scaffold's system-bar insets: without it the UI draws
+    // edge-to-edge and the in-game status bar ends up under Android's pull-down shade.
+    Box(modifier) {
+        when (val screen = nav) {
+            Nav.Home -> HomeScreen(
+                store = store,
+                onNewLocal = { nav = Nav.NewLocal },
+                onOnline = { nav = Nav.Online },
+                onSettings = { nav = Nav.Settings },
+                onResume = { resume(it) },
+                onDelete = { store.delete(it) },
+            )
 
-        Nav.Settings -> SettingsScreen(store) { nav = Nav.Home }
+            Nav.Settings -> SettingsScreen(store) { nav = Nav.Home }
 
-        Nav.NewLocal -> NewLocalScreen(
-            onStart = { names -> openHotSeat(names) },
-            onBack = { nav = Nav.Home },
-        )
+            Nav.NewLocal -> NewLocalScreen(
+                onStart = { names -> openHotSeat(names) },
+                onBack = { nav = Nav.Home },
+            )
 
-        Nav.Online -> OnlineScreen(
-            store = store,
-            busy = busy,
-            error = netError,
-            onCreate = { createOnline() },
-            onJoin = { code -> openOnline(code, join = true) },
-            onBack = { nav = Nav.Home },
-        )
+            Nav.Online -> OnlineScreen(
+                store = store,
+                busy = busy,
+                error = netError,
+                onCreate = { createOnline() },
+                onJoin = { code -> openOnline(code, join = true) },
+                onBack = { nav = Nav.Home },
+            )
 
-        is Nav.Play -> {
-            val session = screen.session
-            DisposableEffect(session) {
-                onDispose { (session as? OnlineSession)?.stopPolling() }
-            }
-            val state by session.state.collectAsState()
-            val st = state
-            if (st != null && st.phase == Phase.LOBBY) {
-                LobbyScreen(
-                    state = st,
-                    mySeat = session.mySeat ?: 0,
-                    code = screen.code,
-                    busy = busy,
-                    onSetColor = { color: PlayerColor ->
-                        scope.launch {
-                            session.submit(session.mySeat ?: 0, GameAction.SetColor(color))
-                        }
-                    },
-                    onStart = {
-                        scope.launch { session.submit(0, GameAction.StartGame) }
-                    },
-                    onLeave = {
+            is Nav.Play -> {
+                val session = screen.session
+                DisposableEffect(session) {
+                    onDispose { (session as? OnlineSession)?.stopPolling() }
+                }
+                val state by session.state.collectAsState()
+                val st = state
+                if (st != null && st.phase == Phase.LOBBY) {
+                    LobbyScreen(
+                        state = st,
+                        mySeat = session.mySeat ?: 0,
+                        code = screen.code,
+                        busy = busy,
+                        onSetColor = { color: PlayerColor ->
+                            scope.launch {
+                                session.submit(session.mySeat ?: 0, GameAction.SetColor(color))
+                            }
+                        },
+                        onStart = {
+                            scope.launch { session.submit(0, GameAction.StartGame) }
+                        },
+                        onLeave = {
+                            (session as? OnlineSession)?.stopPolling()
+                            nav = Nav.Home
+                        },
+                    )
+                } else {
+                    GameScreen(session) {
                         (session as? OnlineSession)?.stopPolling()
                         nav = Nav.Home
-                    },
-                )
-            } else {
-                GameScreen(session) {
-                    (session as? OnlineSession)?.stopPolling()
-                    nav = Nav.Home
+                    }
                 }
             }
         }
