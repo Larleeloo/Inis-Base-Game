@@ -275,9 +275,9 @@ object LegalActions {
             is PendingDecision.ChooseOption -> Targets.option(decision.options.random(rng))
 
             is PendingDecision.PlaceNewTerritory -> {
-                val eligible = st.territories.filter { it.adjacent.size < 7 }
-                val count = minOf(eligible.size, 2 + rng.nextInt(2))
-                Targets(adjacency = eligible.shuffled(rng).take(count).map { it.id })
+                // Any free hex cell touching at least two tiles is a legal spot.
+                val spots = BoardLayout.validPlacements(st)
+                Targets(adjacency = spots.random(rng).second.toList())
             }
 
             is PendingDecision.Distribute -> distributeAnswer(st, decision, rng)

@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.larson.inis.core.data.CardDefs
+import com.larson.inis.core.engine.BoardLayout
 import com.larson.inis.core.engine.ClashResolver
 import com.larson.inis.core.model.ClanMove
 import com.larson.inis.core.model.GameState
@@ -116,16 +117,25 @@ fun DecisionPanel(
 
             is PendingDecision.PlaceNewTerritory -> {
                 Text(
-                    "Tap 2-7 territories on the board that the new tile touches, then confirm.",
+                    "Tap the 2-6 territories ${decision.tile.displayName} will touch. " +
+                        "The tile slots into the hex grid cell matching your selection.",
                     fontSize = 12.sp,
                 )
+                val picked = ui.pickedTerritories
+                val fits = picked.size >= 2 &&
+                    BoardLayout.placementCellFor(state, picked) != null
                 Text(
-                    "Selected: ${ui.pickedTerritories.size}",
+                    when {
+                        picked.size < 2 -> "Selected: ${picked.size} (pick at least 2)"
+                        fits -> "Selected: ${picked.size} — the tile fits (previewed on the board)."
+                        else -> "Selected: ${picked.size} — no free hex touches exactly " +
+                            "those territories."
+                    },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                ActionButton("Confirm placement", enabled = ui.pickedTerritories.size in 2..7) {
-                    ui.answer(Targets(adjacency = ui.pickedTerritories.toList()))
+                ActionButton("Confirm placement", enabled = fits) {
+                    ui.answer(Targets(adjacency = picked.toList()))
                 }
             }
 

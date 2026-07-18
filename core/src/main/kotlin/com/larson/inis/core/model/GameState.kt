@@ -40,9 +40,9 @@ data class Territory(
     val id: TerritoryId,
     val tile: TileType,
     val adjacent: Set<TerritoryId> = emptySet(),
-    /** Stable layout position (abstract units) so all clients draw the same board. */
-    val x: Float = 0f,
-    val y: Float = 0f,
+    /** Axial hex-grid coordinates of the tile's cell; [adjacent] mirrors the grid. */
+    val hexQ: Int = 0,
+    val hexR: Int = 0,
     val clans: Map<PlayerId, Int> = emptyMap(),
     val sanctuaries: Int = 0,
     /** Regular Citadels here (the Capital adds one more shelter slot). */

@@ -1,5 +1,6 @@
 package com.larson.inis.core
 
+import com.larson.inis.core.engine.BoardLayout
 import com.larson.inis.core.model.PendingDecision
 import com.larson.inis.core.model.Phase
 import com.larson.inis.core.model.Targets
@@ -191,8 +192,8 @@ class EngineFlowTest {
             is PendingDecision.ChooseOption ->
                 TestDriver.answer(st, d, Targets.option(d.options.first()))
             is PendingDecision.PlaceNewTerritory -> {
-                val two = st.territories.take(2).map { it.id }
-                TestDriver.answer(st, d, Targets(adjacency = two))
+                val touched = BoardLayout.validPlacements(st).first().second
+                TestDriver.answer(st, d, Targets(adjacency = touched.toList()))
             }
             is PendingDecision.Distribute ->
                 TestDriver.answer(st, d, Targets(option = "decline"))
