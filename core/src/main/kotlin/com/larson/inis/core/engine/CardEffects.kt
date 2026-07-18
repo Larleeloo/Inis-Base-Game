@@ -1271,8 +1271,10 @@ object CardEffects {
         val tile = d.tile
         val (x, y) = BoardLayout.positionFor(st, adjacency)
         val newId = st.nextTerritoryId
+        val startingSanctuary = tile.startsWithSanctuary && st.sanctuarySupply > 0
         var territory = Territory(
             id = newId, tile = tile, adjacent = adjacency.toSet(), x = x, y = y,
+            sanctuaries = if (startingSanctuary) 1 else 0,
         )
         st = st.copy(
             territories = st.territories.map {
@@ -1281,8 +1283,12 @@ object CardEffects {
             nextTerritoryId = newId + 1,
             tileStack = if (d.purpose == Purpose.EXPLORATION) st.tileStack.drop(1) else st.tileStack,
             advantage = st.advantage + (tile.advantageCardId to AdvantageState(AdvLoc.ON_TABLE)),
+            sanctuarySupply = st.sanctuarySupply - if (startingSanctuary) 1 else 0,
         )
         st = st.log("${tile.displayName} is discovered!")
+        if (startingSanctuary) {
+            st = st.log("${tile.displayName} begins play with a Sanctuary.")
+        }
 
         return when (d.purpose) {
             Purpose.EXPLORATION -> {

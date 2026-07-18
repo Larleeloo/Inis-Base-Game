@@ -44,4 +44,14 @@ sealed class GameAction {
     @Serializable
     @SerialName("play_moor")
     data class PlayMoor(val opponent: PlayerId) : GameAction()
+
+    /**
+     * Closes an anonymous reaction window (the Geis window after an Action card is
+     * declared) once its 45-second timer runs out: every still-pending offer is declined
+     * at once so the window never reveals who was — or wasn't — considering a reaction.
+     * Any seat may submit it; it is a no-op if the window already resolved.
+     */
+    @Serializable
+    @SerialName("window_timeout")
+    data object WindowTimeout : GameAction()
 }

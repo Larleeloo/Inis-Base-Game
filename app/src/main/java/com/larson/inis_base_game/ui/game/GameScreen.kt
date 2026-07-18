@@ -22,21 +22,26 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.larson.inis.core.engine.LegalActions
+import com.larson.inis.core.engine.Windows
 import com.larson.inis.core.engine.victoryConditionsMetOf
 import com.larson.inis.core.model.CardId
 import com.larson.inis.core.model.ClanMove
@@ -46,11 +51,17 @@ import com.larson.inis.core.model.PendingDecision
 import com.larson.inis.core.model.Phase
 import com.larson.inis.core.model.Placement
 import com.larson.inis.core.model.PlayerId
+import com.larson.inis.core.model.QueuedWindow
 import com.larson.inis.core.model.Removal
 import com.larson.inis.core.model.Targets
+import com.larson.inis.core.model.Territory
 import com.larson.inis.core.session.GameSession
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** How long the anonymous Geis reaction window stays open before the game moves on. */
+const val GEIS_WINDOW_MILLIS = 45_000L
 
 /** Transient selection state shared between the board, hand and decision panel. */
 class GameUiController(
@@ -137,23 +148,73 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
     var revealedSeat by remember { mutableStateOf<Int?>(null) }
     var showLog by remember { mutableStateOf(false) }
 
+    // Device-local tile arrangement (long-press drag). Never synced: adjacency is a
+    // graph in the game state, and the drawn connections simply follow the tiles.
+    val tilePositions = remember(session) { mutableStateMapOf<Int, Offset>() }
+
+    // Territory the user asked details for by tapping it outside any selection flow.
+    var detailTerritory by remember { mutableStateOf<Int?>(null) }
+
     val st = state ?: return
 
     // Whose decisions this device shows.
     val mySeat = session.mySeat
+
+    // Anonymous Geis window: it is offered to every opponent at once, so the UI must
+    // not single anyone out — no handoff naming a seat, no "Waiting for X…" line.
+    val anonWindow = Windows.activeAnonymousWindow(st)
+
     val pendingForView: PendingDecision? = if (mySeat != null) {
         st.decisions.firstOrNull { it.player == mySeat }
     } else {
         st.decisions.minByOrNull { it.id }
     }
-    val viewSeat = pendingForView?.player ?: mySeat ?: st.turnPlayer
+    val viewSeat = if (anonWindow != null && mySeat == null) {
+        // Show the table from the acting player's (public) perspective.
+        anonWindow.aboutPlayer ?: st.turnPlayer
+    } else {
+        pendingForView?.player ?: mySeat ?: st.turnPlayer
+    }
 
     // Hot-seat privacy: require a tap when the acting player changes.
-    val needHandoff = mySeat == null && pendingForView != null && revealedSeat != viewSeat
+    val needHandoff = anonWindow == null && mySeat == null &&
+        pendingForView != null && revealedSeat != viewSeat
 
     // Keep the controller pointed at the current decision.
     ui.decisionId = pendingForView?.id
     ui.actingSeat = viewSeat
+
+    // 45-second countdown for the anonymous window. nextDecisionId identifies the window
+    // (it is stable while the window is open — declines allocate nothing — and changes
+    // when a new one opens); the decision count re-arms the effect after each decline
+    // without resetting the shared deadline.
+    val anonKey = if (anonWindow != null) st.nextDecisionId else null
+    var geisDeadline by remember { mutableStateOf<Long?>(null) }
+    var geisDeadlineKey by remember { mutableStateOf<Long?>(null) }
+    var geisNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(anonKey, st.decisions.size) {
+        if (anonKey == null) {
+            geisDeadline = null
+            geisDeadlineKey = null
+            return@LaunchedEffect
+        }
+        val deadline = geisDeadline.takeIf { geisDeadlineKey == anonKey }
+            ?: (System.currentTimeMillis() + GEIS_WINDOW_MILLIS).also {
+                geisDeadline = it
+                geisDeadlineKey = anonKey
+            }
+        while (true) {
+            geisNow = System.currentTimeMillis()
+            if (geisNow >= deadline) break
+            delay(250)
+        }
+        // Time is up: the hot-seat device (or, online, the acting player's client)
+        // closes the window for everyone. A stale timeout is a no-op in the engine.
+        if (mySeat == null || mySeat == anonWindow?.aboutPlayer) {
+            session.submit(anonWindow?.aboutPlayer ?: st.turnPlayer, GameAction.WindowTimeout)
+        }
+    }
+    val geisRemaining = geisDeadline?.let { ((it - geisNow + 999) / 1000).coerceAtLeast(0) }
 
     Column(Modifier.fillMaxSize()) {
         StatusBar(st, viewSeat, onExit, onToggleLog = { showLog = !showLog })
@@ -168,7 +229,12 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
                 highlighted = boardHighlightsFor(st, pendingForView, ui),
                 selected = ui.pickedTerritories.toSet(),
-                onTapTerritory = { onBoardTap(it, st, pendingForView, ui) },
+                positionOverrides = tilePositions,
+                onMoveTerritory = { id, pos -> tilePositions[id] = pos },
+                onTapTerritory = { id ->
+                    // Taps not claimed by a selection flow always open territory details.
+                    if (!onBoardTap(id, st, pendingForView, ui)) detailTerritory = id
+                },
             )
             if (showLog) LogOverlay(st, Modifier.align(Alignment.TopStart))
             if (st.phase == Phase.FINISHED) WinnerOverlay(st, onExit)
@@ -190,7 +256,22 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
             )
         }
 
-        if (!needHandoff && pendingForView != null && st.phase != Phase.FINISHED) {
+        if (!needHandoff && st.phase != Phase.FINISHED && anonWindow != null) {
+            GeisWindowPanel(
+                st = st,
+                window = anonWindow,
+                mySeat = mySeat,
+                remainingSeconds = geisRemaining ?: (GEIS_WINDOW_MILLIS / 1000),
+                onAnswer = { seat, decisionId, targets ->
+                    scope.launch { session.submit(seat, GameAction.Answer(decisionId, targets)) }
+                },
+                onCloseNow = {
+                    scope.launch {
+                        session.submit(anonWindow.aboutPlayer ?: st.turnPlayer, GameAction.WindowTimeout)
+                    }
+                },
+            )
+        } else if (!needHandoff && pendingForView != null && st.phase != Phase.FINISHED) {
             DecisionPanel(st, pendingForView, ui.wizard, ui)
         } else if (pendingForView == null && st.phase != Phase.FINISHED) {
             val waitingOn = st.decisions.joinToString { st.players[it.player].name }
@@ -204,8 +285,19 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
             )
         }
 
-        if (!needHandoff && st.phase != Phase.FINISHED) {
+        // The hand tray never shows during a hot-seat anonymous window: it would expose
+        // whichever seat the decision list happens to start with.
+        if (!needHandoff && st.phase != Phase.FINISHED && !(anonWindow != null && mySeat == null)) {
             HandTray(st, viewSeat, pendingForView, ui)
+        }
+    }
+
+    detailTerritory?.let { id ->
+        val territory = st.territories.firstOrNull { it.id == id }
+        if (territory == null) {
+            detailTerritory = null
+        } else {
+            TerritoryDetailsDialog(st, territory) { detailTerritory = null }
         }
     }
 
@@ -395,6 +487,171 @@ private fun WinnerOverlay(st: GameState, onExit: () -> Unit) {
     }
 }
 
+/**
+ * The anonymous Geis reaction window. Every opponent holds a simultaneous offer (some of
+ * them empty cover offers), a shared 45-second timer runs, and nothing on screen betrays
+ * who does or does not hold Geis.
+ *
+ * Hot-seat: one shared panel with a countdown; anyone may open the "Respond…" flow, pick
+ * their own seat and play Geis privately. Online: each client sees only its own offer.
+ */
+@Composable
+private fun GeisWindowPanel(
+    st: GameState,
+    window: QueuedWindow,
+    mySeat: Int?,
+    remainingSeconds: Long,
+    onAnswer: (seat: Int, decisionId: Long, targets: Targets) -> Unit,
+    onCloseNow: () -> Unit,
+) {
+    val actorName = window.aboutPlayer?.let { st.players[it].name } ?: "A player"
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(10.dp),
+    ) {
+        Text(
+            "$actorName played an Action card — Geis may be played in response.",
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+        )
+        Text(
+            "The game continues in ${remainingSeconds}s.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+
+        if (mySeat != null) {
+            // Online: this client's own (private) offer, if any is still pending.
+            val mine = st.decisions.filterIsInstance<PendingDecision.TriskelWindow>()
+                .firstOrNull { it.player == mySeat }
+            when {
+                mine == null -> Text(
+                    "Waiting to see if anyone responds…",
+                    fontSize = 12.sp,
+                )
+                mine.cards.isEmpty() -> {
+                    Text(
+                        "You have nothing to play here — this window is shown to every " +
+                            "player so no one is singled out.",
+                        fontSize = 12.sp,
+                    )
+                    ActionButton("Dismiss") {
+                        onAnswer(mySeat, mine.id, Targets.option("decline"))
+                    }
+                }
+                else -> Row {
+                    ActionButton("Play Geis") {
+                        onAnswer(mySeat, mine.id, Targets(option = "play", card = mine.cards.first()))
+                    }
+                    ActionButton("Decline") {
+                        onAnswer(mySeat, mine.id, Targets.option("decline"))
+                    }
+                }
+            }
+        } else {
+            // Hot-seat: a shared anonymous panel; the seat picker only appears once
+            // someone chooses to respond.
+            var respondStage by remember(st.nextDecisionId) { mutableStateOf<Int?>(null) }
+            val stage = respondStage
+            when {
+                stage == null -> Row {
+                    ActionButton("Respond…") { respondStage = -1 }
+                    ActionButton("Continue now") { onCloseNow() }
+                }
+                stage == -1 -> {
+                    Text("Who is responding?", fontSize = 12.sp)
+                    val seats = st.decisions.filterIsInstance<PendingDecision.TriskelWindow>()
+                        .map { it.player }
+                    PlayerChips(st, seats) { respondStage = it }
+                    ActionButton("Back") { respondStage = null }
+                }
+                else -> {
+                    val offer = st.decisions.filterIsInstance<PendingDecision.TriskelWindow>()
+                        .firstOrNull { it.player == stage }
+                    if (offer == null) {
+                        Text("That offer is no longer open.", fontSize = 12.sp)
+                        ActionButton("Back") { respondStage = null }
+                    } else if (offer.cards.isEmpty()) {
+                        Text("You have no card to play in this window.", fontSize = 12.sp)
+                        ActionButton("Back") { respondStage = null }
+                    } else {
+                        Text(
+                            "${st.players[stage].name}: play Geis to cancel the Action card?",
+                            fontSize = 12.sp,
+                        )
+                        Row {
+                            ActionButton("Play Geis") {
+                                onAnswer(stage, offer.id, Targets(option = "play", card = offer.cards.first()))
+                            }
+                            ActionButton("Back") { respondStage = null }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Details for a tapped territory: printed effect, buildings, clans and connections. */
+@Composable
+private fun TerritoryDetailsDialog(st: GameState, territory: Territory, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        title = { Text(territory.tile.displayName) },
+        text = {
+            Column {
+                Text(
+                    territory.tile.effectText ?: "No printed effect.",
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+
+                val buildings = buildList {
+                    if (territory.hasCapital) add("★ Capital")
+                    if (territory.sanctuaries > 0) add("▲ Sanctuaries: ${territory.sanctuaries}")
+                    if (territory.citadels > 0) add("■ Citadels: ${territory.citadels}")
+                    if (st.festivalTerritory == territory.id) add("✦ Festival")
+                }
+                Text(
+                    if (buildings.isEmpty()) "No buildings." else buildings.joinToString("   "),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+
+                val present = territory.clans.filterValues { it > 0 }.toList().sortedBy { it.first }
+                if (present.isEmpty()) {
+                    Text("No clans present.", fontSize = 13.sp)
+                } else {
+                    for ((p, count) in present) {
+                        val chief = if (territory.chieftain == p) "  (chieftain)" else ""
+                        Text("${st.players[p].name}: $count clan(s)$chief", fontSize = 13.sp)
+                    }
+                }
+
+                val neighbors = territory.adjacent
+                    .mapNotNull { id -> st.territories.firstOrNull { it.id == id } }
+                    .joinToString { it.tile.displayName }
+                Text(
+                    "Connected to: ${neighbors.ifEmpty { "nothing" }}",
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Text(
+                    "Tip: long-press and drag a tile to rearrange the board on this " +
+                        "device. Connections follow the tile; nothing is shared online.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+    )
+}
+
 @Composable
 private fun HandoffOverlay(name: String, onReady: () -> Unit) {
     Box(
@@ -449,38 +706,73 @@ private fun boardHighlightsFor(
     }
 }
 
-/** Routes board taps to whatever selection is in progress. */
+/**
+ * Routes board taps to whatever selection is in progress. Returns true when the tap was
+ * consumed by a selection flow; unconsumed taps open the territory details dialog, so
+ * territories are always inspectable.
+ */
 private fun onBoardTap(
     id: Int,
     st: GameState,
     decision: PendingDecision?,
     ui: GameUiController,
-) {
+): Boolean {
     ui.wizard?.let { w ->
-        when (w.currentStep(st)) {
+        return when (w.currentStep(st)) {
             PlayWizard.Step.TERRITORY ->
-                if (id in w.territoryChoices(st)) w.territory = id
+                if (id in w.territoryChoices(st)) {
+                    w.territory = id
+                    true
+                } else {
+                    false
+                }
             PlayWizard.Step.DEST_TERRITORY ->
-                if (id in w.territoryChoices(st)) w.destTerritory = id
-            PlayWizard.Step.PLACEMENTS -> ui.boardTapSink?.invoke(id)
-            else -> {}
+                if (id in w.territoryChoices(st)) {
+                    w.destTerritory = id
+                    true
+                } else {
+                    false
+                }
+            PlayWizard.Step.PLACEMENTS -> {
+                ui.boardTapSink?.invoke(id)
+                true
+            }
+            else -> false
         }
-        return
     }
-    when (decision) {
+    return when (decision) {
         is PendingDecision.ChooseCapital ->
-            if (id in decision.choices) ui.answer(Targets.territory(id))
-        is PendingDecision.PlaceInitialClan -> ui.answer(Targets.territory(id))
+            if (id in decision.choices) {
+                ui.answer(Targets.territory(id))
+                true
+            } else {
+                false
+            }
+        is PendingDecision.PlaceInitialClan -> {
+            ui.answer(Targets.territory(id))
+            true
+        }
         is PendingDecision.ChooseTerritory ->
-            if (id in decision.choices) ui.answer(Targets.territory(id))
+            if (id in decision.choices) {
+                ui.answer(Targets.territory(id))
+                true
+            } else {
+                false
+            }
         is PendingDecision.ChooseNextClash ->
-            if (id in decision.choices) ui.answer(Targets.territory(id))
+            if (id in decision.choices) {
+                ui.answer(Targets.territory(id))
+                true
+            } else {
+                false
+            }
         is PendingDecision.PlaceNewTerritory -> {
             if (id in ui.pickedTerritories) {
                 ui.pickedTerritories.remove(id)
             } else if (ui.pickedTerritories.size < 7) {
                 ui.pickedTerritories.add(id)
             }
+            true
         }
         is PendingDecision.PlaceTwoClans -> {
             val needed = minOf(2, st.player(decision.player).reserve)
@@ -490,7 +782,8 @@ private fun onBoardTap(
                 if (existing != null) ui.placements.remove(existing)
                 ui.placements.add(Placement(id, (existing?.count ?: 0) + 1))
             }
+            true
         }
-        else -> {}
+        else -> false
     }
 }

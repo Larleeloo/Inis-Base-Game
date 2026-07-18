@@ -37,8 +37,22 @@ object Engine {
             }
             is GameAction.PlayMoor -> playMoor(state, actor, action.opponent)
             is GameAction.Answer -> applyAnswer(state, actor, action)
+            is GameAction.WindowTimeout -> applyWindowTimeout(state)
         }
         return advance(st)
+    }
+
+    /**
+     * The 45-second anonymous reaction window (Geis) elapsed: decline every pending offer
+     * at once. Any seat's client may submit this; a stale timeout (the window already
+     * resolved) is a harmless no-op so racing clients never surface an error.
+     */
+    private fun applyWindowTimeout(state: GameState): GameState {
+        Windows.activeAnonymousWindow(state) ?: return state
+        return state.copy(
+            decisions = emptyList(),
+            windowQueue = state.windowQueue.drop(1),
+        ).log("The reaction window closes.")
     }
 
     // ------------------------------------------------------------------ Answers
@@ -112,17 +126,33 @@ object Engine {
         decision: PendingDecision.TriskelWindow,
         t: Targets,
     ): GameState {
-        var st = state.copy(decisions = emptyList())
-        val window = st.windowQueue.firstOrNull()
+        val window = state.windowQueue.firstOrNull()
             ?: throw IllegalActionException("Reaction window is gone")
 
         if (t.option == "decline") {
+            if (Windows.isAnonymous(window)) {
+                // Anonymous window: only this player's simultaneous offer is withdrawn;
+                // the window stays open for everyone else until they answer or time out.
+                val remaining = state.decisions.filter { it.id != decision.id }
+                return if (remaining.isEmpty()) {
+                    state.copy(decisions = emptyList(), windowQueue = state.windowQueue.drop(1))
+                } else {
+                    state.copy(
+                        decisions = remaining,
+                        windowQueue = listOf(window.copy(offer = window.offer.filter { it != p })) +
+                            state.windowQueue.drop(1),
+                    )
+                }
+            }
             // Move past this player in the head window's offer list.
-            return st.copy(
+            return state.copy(
+                decisions = emptyList(),
                 windowQueue = listOf(window.copy(offer = window.offer.drop(1))) +
-                    st.windowQueue.drop(1),
+                    state.windowQueue.drop(1),
             )
         }
+
+        var st = state.copy(decisions = emptyList())
 
         require2(t.option == "play") { "Answer 'play' or 'decline'" }
         val card = t.card ?: throw IllegalActionException("Choose a card to play")
