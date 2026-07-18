@@ -1,5 +1,6 @@
 package com.larson.inis.core
 
+import com.larson.inis.core.engine.BoardLayout
 import com.larson.inis.core.engine.Engine
 import com.larson.inis.core.model.GameAction
 import com.larson.inis.core.model.GameState
@@ -147,7 +148,7 @@ class GeisWindowTest {
         val place = st.decisions.filterIsInstance<PendingDecision.PlaceNewTerritory>().single()
         st = TestDriver.answer(
             st, place,
-            Targets(adjacency = st.territories.take(2).map { it.id }),
+            Targets(adjacency = BoardLayout.validPlacements(st).first().second.toList()),
         )
 
         val discovered = st.territories.single { it.tile == TileType.STONE_CIRCLE }

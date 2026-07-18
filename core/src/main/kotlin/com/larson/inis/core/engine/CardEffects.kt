@@ -367,7 +367,7 @@ object CardEffects {
                         PendingDecision.PlaceNewTerritory(
                             id = id, player = st.brenn,
                             prompt = "Exploration: the Brenn chooses where " +
-                                "${tile.displayName} is discovered (pick 2-7 adjacent territories).",
+                                "${tile.displayName} is discovered (pick the 2-6 territories it touches).",
                             purpose = Purpose.EXPLORATION,
                             tile = tile,
                         )
@@ -1203,7 +1203,7 @@ object CardEffects {
                     PendingDecision.PlaceNewTerritory(
                         id = id, player = p,
                         prompt = "Tailtu's Land: choose where ${tile.displayName} enters play " +
-                            "(pick 2-7 adjacent territories).",
+                            "(pick the 2-6 territories it touches).",
                         purpose = Purpose.TAILTU,
                         tile = tile,
                     )
@@ -1259,21 +1259,23 @@ object CardEffects {
     ): GameState {
         var st = state
         val adjacency = t.adjacency ?: throw IllegalActionException("Choose adjacent territories")
-        require2(adjacency.size in 2..7) { "A new territory touches 2 to 7 territories" }
+        require2(adjacency.size in 2..BoardLayout.MAX_NEIGHBORS) {
+            "A new territory touches 2 to ${BoardLayout.MAX_NEIGHBORS} territories"
+        }
         require2(adjacency.toSet().size == adjacency.size) { "Duplicate adjacency" }
         for (a in adjacency) {
             require2(st.territories.any { it.id == a }) { "Unknown territory $a" }
-            require2(st.territory(a).adjacent.size < 7) {
-                "${st.territory(a).tile.displayName} already touches 7 territories"
-            }
         }
+        val cell = BoardLayout.placementCellFor(st, adjacency)
+            ?: throw IllegalActionException(
+                "No free space of the hex grid touches exactly those territories",
+            )
 
         val tile = d.tile
-        val (x, y) = BoardLayout.positionFor(st, adjacency)
         val newId = st.nextTerritoryId
         val startingSanctuary = tile.startsWithSanctuary && st.sanctuarySupply > 0
         var territory = Territory(
-            id = newId, tile = tile, adjacent = adjacency.toSet(), x = x, y = y,
+            id = newId, tile = tile, adjacent = adjacency.toSet(), hexQ = cell.q, hexR = cell.r,
             sanctuaries = if (startingSanctuary) 1 else 0,
         )
         st = st.copy(

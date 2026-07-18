@@ -197,7 +197,8 @@ sealed class PendingDecision {
 
     /**
      * Choose where a new territory tile goes: answer with `targets.adjacency` = the set of
-     * existing territories (2..7) the new tile touches.
+     * existing territories (2..6) the new tile touches. The tile slots into the free hex
+     * cell whose neighbors are exactly that set, so the set must match one.
      */
     @Serializable
     @SerialName("place_territory")

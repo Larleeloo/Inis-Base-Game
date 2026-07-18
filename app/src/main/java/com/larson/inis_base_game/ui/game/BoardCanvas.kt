@@ -2,7 +2,6 @@ package com.larson.inis_base_game.ui.game
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
@@ -17,6 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -28,19 +29,48 @@ import androidx.compose.ui.unit.sp
 import com.larson.inis.core.model.GameState
 import com.larson.inis.core.model.Territory
 import com.larson.inis.core.model.TerritoryId
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
-/** Radius of a territory disc in board units (positions come from BoardLayout). */
-private const val TILE_RADIUS = 46f
+/** Corner radius of a hex cell in board units; adjacent centers sit √3× this apart. */
+private const val HEX_SIZE = 58f
+
+/** Visual gap between neighboring tiles (each tile is drawn this much smaller). */
+private const val HEX_GAP = 2.5f
+
+private const val SQRT3 = 1.7320508f
+
+/** Center of an axial hex cell in board units (pointy-top orientation). */
+private fun hexCenter(q: Int, r: Int): Offset =
+    Offset(HEX_SIZE * SQRT3 * (q + r / 2f), HEX_SIZE * 1.5f * r)
+
+/** The axial cell containing a board-units point (fractional coords + cube rounding). */
+private fun hexCellAt(boardPos: Offset): Pair<Int, Int> {
+    val qf = (SQRT3 / 3f * boardPos.x - boardPos.y / 3f) / HEX_SIZE
+    val rf = (2f / 3f * boardPos.y) / HEX_SIZE
+    val sf = -qf - rf
+    var q = qf.roundToInt()
+    var r = rf.roundToInt()
+    val s = sf.roundToInt()
+    val dq = abs(q - qf)
+    val dr = abs(r - rf)
+    val ds = abs(s - sf)
+    if (dq > dr && dq > ds) q = -r - s else if (dr > ds) r = -q - s
+    return q to r
+}
 
 /**
- * The island: territories as circular tiles on a pannable/zoomable plane, adjacency shown
- * as pale roads, clans as colored discs with counts, buildings as glyphs.
+ * The island: territories as interlocking hexagons on a pannable/zoomable hex grid.
+ * Adjacency is the grid itself — tiles that share an edge are adjacent territories.
+ * Clans are drawn as colored discs with counts, buildings as glyphs.
  *
  * - Tap reports the territory under the finger (selection or details, the caller decides).
- * - Long-press a tile and drag to rearrange the board for this device only: the move goes
- *   through [onMoveTerritory] into [positionOverrides] and is never synced or stored in
- *   the game state — roads (connections) simply follow the tile.
+ * - [previewCell] (with [previewLabel]) draws a ghost tile in the free cell where a
+ *   pending new-territory placement would land, so the player sees the fit before
+ *   confirming.
  */
 @Composable
 fun BoardCanvas(
@@ -48,8 +78,8 @@ fun BoardCanvas(
     modifier: Modifier = Modifier,
     highlighted: Set<TerritoryId> = emptySet(),
     selected: Set<TerritoryId> = emptySet(),
-    positionOverrides: Map<TerritoryId, Offset> = emptyMap(),
-    onMoveTerritory: (TerritoryId, Offset) -> Unit = { _, _ -> },
+    previewCell: Pair<Int, Int>? = null,
+    previewLabel: String = "?",
     onTapTerritory: (TerritoryId) -> Unit = {},
 ) {
     var scale by remember { mutableFloatStateOf(1f) }
@@ -63,26 +93,12 @@ fun BoardCanvas(
     // state / decision (this was the bug that made Exploration's adjacency picking dead
     // until the app was reopened).
     val currentState by rememberUpdatedState(state)
-    val currentOverrides by rememberUpdatedState(positionOverrides)
     val currentOnTap by rememberUpdatedState(onTapTerritory)
-    val currentOnMove by rememberUpdatedState(onMoveTerritory)
-
-    fun boardPositionOf(t: Territory): Offset =
-        currentOverrides[t.id] ?: Offset(t.x, t.y)
 
     fun territoryAt(screenPos: Offset): Territory? {
         val boardPos = Offset((screenPos.x - offset.x) / scale, (screenPos.y - offset.y) / scale)
-        val hit = currentState.territories.minByOrNull { t ->
-            val p = boardPositionOf(t)
-            val dx = p.x - boardPos.x
-            val dy = p.y - boardPos.y
-            dx * dx + dy * dy
-        } ?: return null
-        val p = boardPositionOf(hit)
-        val dx = p.x - boardPos.x
-        val dy = p.y - boardPos.y
-        val reach = TILE_RADIUS + 4f
-        return if (dx * dx + dy * dy <= reach * reach) hit else null
+        val (q, r) = hexCellAt(boardPos)
+        return currentState.territories.firstOrNull { it.hexQ == q && it.hexR == r }
     }
 
     Box(
@@ -96,38 +112,20 @@ fun BoardCanvas(
             }
             .pointerInput(Unit) {
                 detectTapGestures(
-                    // Registering a long-press handler keeps taps short-press only, so
-                    // picking a tile up to drag never also fires the tap action.
-                    onLongPress = {},
                     onTap = { pos -> territoryAt(pos)?.let { currentOnTap(it.id) } },
-                )
-            }
-            .pointerInput(Unit) {
-                // Long-press picks a tile up; the drag then moves it (board units).
-                var dragging: TerritoryId? = null
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { pos -> dragging = territoryAt(pos)?.id },
-                    onDrag = { change, amount ->
-                        val id = dragging ?: return@detectDragGesturesAfterLongPress
-                        change.consume()
-                        val t = currentState.territories.firstOrNull { it.id == id }
-                            ?: return@detectDragGesturesAfterLongPress
-                        currentOnMove(id, boardPositionOf(t) + amount / scale)
-                    },
-                    onDragEnd = { dragging = null },
-                    onDragCancel = { dragging = null },
                 )
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
             // Center the board on first layout.
             if (!autoCentered && state.territories.isNotEmpty()) {
-                val xs = state.territories.map { (positionOverrides[it.id] ?: Offset(it.x, it.y)).x }
-                val ys = state.territories.map { (positionOverrides[it.id] ?: Offset(it.x, it.y)).y }
+                val centers = state.territories.map { hexCenter(it.hexQ, it.hexR) }
+                val xs = centers.map { it.x }
+                val ys = centers.map { it.y }
                 val cx = xs.average().toFloat()
                 val cy = ys.average().toFloat()
-                val spanX = (xs.max() - xs.min()) + 200f
-                val spanY = (ys.max() - ys.min()) + 200f
+                val spanX = (xs.max() - xs.min()) + 6 * HEX_SIZE
+                val spanY = (ys.max() - ys.min()) + 6 * HEX_SIZE
                 scale = min(size.width / spanX, size.height / spanY).coerceIn(0.3f, 1.6f)
                 offset = Offset(size.width / 2f - cx * scale, size.height / 2f - cy * scale)
                 autoCentered = true
@@ -136,29 +134,11 @@ fun BoardCanvas(
             translate(offset)
             scaleAll(scale)
 
-            fun posOf(t: Territory): Offset = positionOverrides[t.id] ?: Offset(t.x, t.y)
-
-            // Adjacency roads — drawn to wherever the tiles currently sit, so
-            // connections follow tiles the player has rearranged.
             for (t in state.territories) {
-                for (n in t.adjacent) {
-                    if (n < t.id) continue
-                    val other = state.territories.firstOrNull { it.id == n } ?: continue
-                    val a = posOf(t)
-                    val b = posOf(other)
-                    drawLine(
-                        color = Color(0x4DFFFFFF),
-                        start = toScreen(a.x, a.y),
-                        end = toScreen(b.x, b.y),
-                        strokeWidth = 5f,
-                    )
-                }
+                drawTerritory(t, state, highlighted, selected, measurer)
             }
 
-            for (t in state.territories) {
-                val p = posOf(t)
-                drawTerritory(t, p.x, p.y, state, highlighted, selected, measurer)
-            }
+            previewCell?.let { (q, r) -> drawPreview(q, r, previewLabel, measurer) }
         }
     }
 }
@@ -178,24 +158,35 @@ private fun DrawScope.scaleAll(s: Float) {
 private fun DrawScope.toScreen(x: Float, y: Float): Offset =
     Offset(x * currentScale + currentOffset.x, y * currentScale + currentOffset.y)
 
+/** Pointy-top hexagon outline around [center] (screen units). */
+private fun hexPath(center: Offset, cornerRadius: Float): Path = Path().apply {
+    for (i in 0 until 6) {
+        val angle = Math.toRadians(60.0 * i - 90.0)
+        val px = center.x + cornerRadius * cos(angle).toFloat()
+        val py = center.y + cornerRadius * sin(angle).toFloat()
+        if (i == 0) moveTo(px, py) else lineTo(px, py)
+    }
+    close()
+}
+
 private fun DrawScope.drawTerritory(
     t: Territory,
-    boardX: Float,
-    boardY: Float,
     state: GameState,
     highlighted: Set<TerritoryId>,
     selected: Set<TerritoryId>,
     measurer: androidx.compose.ui.text.TextMeasurer,
 ) {
-    val center = toScreen(boardX, boardY)
-    val radius = TILE_RADIUS * currentScale
-    val color = tileColor(t.tile)
+    val c = hexCenter(t.hexQ, t.hexR)
+    val center = toScreen(c.x, c.y)
+    val hex = hexPath(center, (HEX_SIZE - HEX_GAP) * currentScale)
+    // Vertical anchor for the tile's contents (name / glyphs / clans).
+    val radius = HEX_SIZE * 0.8f * currentScale
 
-    drawCircle(color, radius, center)
+    drawPath(hex, tileColor(t.tile))
     when {
-        t.id in selected -> drawCircle(Color.White, radius, center, style = Stroke(width = 6f))
-        t.id in highlighted -> drawCircle(Color(0xFFFFEB3B), radius, center, style = Stroke(width = 5f))
-        else -> drawCircle(Color(0x66000000), radius, center, style = Stroke(width = 2f))
+        t.id in selected -> drawPath(hex, Color.White, style = Stroke(width = 6f))
+        t.id in highlighted -> drawPath(hex, Color(0xFFFFEB3B), style = Stroke(width = 5f))
+        else -> drawPath(hex, Color(0x66000000), style = Stroke(width = 2f))
     }
 
     // Name.
@@ -252,4 +243,34 @@ private fun DrawScope.drawTerritory(
         )
         x += discR * 2 + 4f
     }
+}
+
+/** Ghost tile shown where a pending new-territory placement would land. */
+private fun DrawScope.drawPreview(
+    q: Int,
+    r: Int,
+    label: String,
+    measurer: androidx.compose.ui.text.TextMeasurer,
+) {
+    val c = hexCenter(q, r)
+    val center = toScreen(c.x, c.y)
+    val hex = hexPath(center, (HEX_SIZE - HEX_GAP) * currentScale)
+    drawPath(hex, Color(0x33FFFFFF))
+    drawPath(
+        hex,
+        Color.White,
+        style = Stroke(width = 4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))),
+    )
+    val layout = measurer.measure(
+        label,
+        TextStyle(
+            fontSize = (11 * currentScale).coerceIn(7f, 14f).sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+        ),
+    )
+    drawText(
+        layout,
+        topLeft = Offset(center.x - layout.size.width / 2f, center.y - layout.size.height / 2f),
+    )
 }

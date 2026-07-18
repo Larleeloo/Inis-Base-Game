@@ -43,13 +43,13 @@ Tale of Cuchulain "up to 2", Salt Mine/Cove give-backs, Hills vs Iron Mine, …)
 baked in. House rule (per the game owner): the Gates of Tír Na Nóg and the Stone
 Circle enter play with 1 Sanctuary already built.
 
-Territory tiles connect through an explicit adjacency graph: when a new territory is
-placed (Exploration, Tailtu's Land), the placing player chooses which existing
-territories it touches — 2 up to the physical maximum of 7. Because the graph is
-free-form, tiles are drawn as circles joined by roads rather than as interlocking
-hex tiles; tap any territory for its details, and long-press-drag a tile to
-rearrange the board locally (the arrangement is cosmetic, never synced — the
-connections follow the tile).
+Territory tiles live on a hexagonal grid: every territory occupies one hex, and its
+neighbors are exactly the tiles in the surrounding cells, so the board fits together
+like the physical game. When a new territory is placed (Exploration, Tailtu's Land),
+the placing player chooses which existing territories it touches — 2 up to the
+physical maximum of 6 — and the tile slots into the free hex whose neighbors are
+exactly that set, with a ghost preview shown before confirming. Tap any territory
+for its details; pinch and drag to zoom and pan the island.
 
 ## Hidden information
 

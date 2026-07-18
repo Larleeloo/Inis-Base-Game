@@ -37,7 +37,7 @@ data class Targets(
     val cards: List<CardId>? = null,
     val moves: List<ClanMove>? = null,
     val placements: List<Placement>? = null,
-    /** For new-territory placement: the chosen set of adjacent territories (2..7). */
+    /** For new-territory placement: the chosen set of adjacent territories (2..6). */
     val adjacency: List<TerritoryId>? = null,
     val count: Int? = null,
     val removals: List<Removal>? = null,

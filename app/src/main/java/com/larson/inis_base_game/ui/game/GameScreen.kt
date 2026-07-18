@@ -28,19 +28,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.larson.inis.core.data.CardDefs
+import com.larson.inis.core.engine.BoardLayout
 import com.larson.inis.core.engine.LegalActions
 import com.larson.inis.core.engine.Windows
 import com.larson.inis.core.engine.victoryConditionsMetOf
@@ -252,10 +251,6 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
     var revealedSeat by remember { mutableStateOf<Int?>(null) }
     var showLog by remember { mutableStateOf(false) }
 
-    // Device-local tile arrangement (long-press drag). Never synced: adjacency is a
-    // graph in the game state, and the drawn connections simply follow the tiles.
-    val tilePositions = remember(session) { mutableStateMapOf<Int, Offset>() }
-
     // Territory the user asked details for by tapping it outside any selection flow.
     var detailTerritory by remember { mutableStateOf<Int?>(null) }
 
@@ -337,13 +332,21 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
                 .fillMaxWidth()
                 .weight(1f),
         ) {
+            // While a new territory is being placed, ghost-preview the hex cell the
+            // current selection maps to.
+            val placing = pendingForView as? PendingDecision.PlaceNewTerritory
+            val previewCell = if (placing != null && ui.pickedTerritories.size >= 2) {
+                BoardLayout.placementCellFor(st, ui.pickedTerritories)?.let { it.q to it.r }
+            } else {
+                null
+            }
             BoardCanvas(
                 state = st,
                 modifier = Modifier.fillMaxSize(),
                 highlighted = boardHighlightsFor(st, pendingForView, ui),
                 selected = ui.pickedTerritories.toSet(),
-                positionOverrides = tilePositions,
-                onMoveTerritory = { id, pos -> tilePositions[id] = pos },
+                previewCell = previewCell,
+                previewLabel = placing?.tile?.displayName ?: "?",
                 onTapTerritory = { id ->
                     // Taps not claimed by a selection flow always open territory details.
                     if (!onBoardTap(id, st, pendingForView, ui)) detailTerritory = id
@@ -786,8 +789,7 @@ private fun TerritoryDetailsDialog(st: GameState, territory: Territory, onClose:
                     modifier = Modifier.padding(top = 8.dp),
                 )
                 Text(
-                    "Tip: long-press and drag a tile to rearrange the board on this " +
-                        "device. Connections follow the tile; nothing is shared online.",
+                    "Territories are hexes on a grid: tiles sharing an edge are adjacent.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
@@ -844,7 +846,12 @@ private fun boardHighlightsFor(
         is PendingDecision.PlaceTwoClans -> st.territories.map { it.id }.toSet()
         is PendingDecision.ChooseTerritory -> decision.choices.toSet()
         is PendingDecision.ChooseNextClash -> decision.choices.toSet()
-        is PendingDecision.PlaceNewTerritory -> st.territories.map { it.id }.toSet()
+        is PendingDecision.PlaceNewTerritory ->
+            // Only tiles with a free neighboring hex cell can touch the new territory.
+            st.territories
+                .filter { it.adjacent.size < BoardLayout.MAX_NEIGHBORS }
+                .map { it.id }
+                .toSet()
         is PendingDecision.Maneuver -> setOf(decision.territory)
         is PendingDecision.CitadelOption -> setOf(decision.territory)
         else -> ui.boardHighlights
@@ -912,9 +919,10 @@ private fun onBoardTap(
                 false
             }
         is PendingDecision.PlaceNewTerritory -> {
+            val hasFreeCell = st.territory(id).adjacent.size < BoardLayout.MAX_NEIGHBORS
             if (id in ui.pickedTerritories) {
                 ui.pickedTerritories.remove(id)
-            } else if (ui.pickedTerritories.size < 7) {
+            } else if (hasFreeCell && ui.pickedTerritories.size < BoardLayout.MAX_NEIGHBORS) {
                 ui.pickedTerritories.add(id)
             }
             true

@@ -62,10 +62,9 @@ object Setup {
         val (epic, st2) = st.withRandom { rng -> CardDefs.EPIC_CARDS.map { it.id }.shuffled(rng) }
         st = st2.copy(epicDeck = epic)
 
-        // Initial board.
+        // Initial board: one hex cell per tile, adjacency read off the grid.
         val startTiles = tiles.take(n)
-        val positions = BoardLayout.initialPositions(n)
-        val adjacency = BoardLayout.initialAdjacency(n)
+        val cells = BoardLayout.initialCells(n)
         var sanctuarySupply = st.sanctuarySupply
         val territories = startTiles.mapIndexed { i, tile ->
             val startingSanctuary = tile.startsWithSanctuary && sanctuarySupply > 0
@@ -73,9 +72,12 @@ object Setup {
             Territory(
                 id = i + 1,
                 tile = tile,
-                adjacent = adjacency[i].map { it + 1 }.toSet(),
-                x = positions[i].first,
-                y = positions[i].second,
+                adjacent = cells.indices
+                    .filter { j -> j != i && cells[j] in cells[i].neighbors }
+                    .map { it + 1 }
+                    .toSet(),
+                hexQ = cells[i].q,
+                hexR = cells[i].r,
                 sanctuaries = if (startingSanctuary) 1 else 0,
             )
         }
