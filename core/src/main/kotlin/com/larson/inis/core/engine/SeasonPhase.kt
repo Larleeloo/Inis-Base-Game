@@ -146,7 +146,7 @@ object SeasonPhase {
             consecutivePasses = 0,
             awaitingFirstSeasonCard = false,
         )
-        st = st.log("${st.playerName(p)} plays ${def.name}.")
+        st = st.log("${st.playerName(p)} plays ${def.name}.", card)
         st = st.copy(
             playStack = st.playStack + PlayedCard(
                 card = card, player = p, targets = targets,

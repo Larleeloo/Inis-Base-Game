@@ -120,6 +120,112 @@ class RulesTest {
         }
     }
 
+    // ---------------------------------------------------------------- Warlord
+
+    @Test
+    fun warlordReactionMayChooseSelfForNextManeuver() {
+        // Player 0 attacks; player 0 then reacts with Warlord and chooses THEMSELVES to
+        // perform the next maneuver (natural order would hand it to player 1).
+        var st = rigged { s ->
+            s.copy(
+                territories = listOf(
+                    Territory(1, TileType.VALLEY, emptySet(), clans = mapOf(0 to 3, 1 to 3)),
+                ),
+                playerStates = s.playerStates.mapIndexed { i, ps ->
+                    ps.copy(
+                        actionHand = if (i == 0) listOf("warlord") else emptyList(),
+                        advantageHand = emptyList(),
+                        epicHand = emptyList(),
+                        reserve = 5,
+                    )
+                },
+                decisions = emptyList(),
+                pendingClashes = listOf(com.larson.inis.core.model.PendingClash(1, 0)),
+                clockwise = true,
+            )
+        }
+        st = com.larson.inis.core.engine.Engine.advance(st)
+
+        val m0 = st.decisions.filterIsInstance<PendingDecision.Maneuver>().single()
+        assertEquals(0, m0.player)
+        st = TestDriver.answer(st, m0, Targets(option = "attack", player = 1))
+
+        // Player 1 has no Action cards, so the attack removes a clan outright; the
+        // post-maneuver Warlord window then reaches player 0.
+        val w = st.decisions.filterIsInstance<PendingDecision.TriskelWindow>().single()
+        assertEquals(0, w.player)
+        assertEquals(listOf("warlord"), w.cards)
+        st = TestDriver.answer(st, w, Targets(option = "play", card = "warlord"))
+
+        val choose = st.decisions.filterIsInstance<PendingDecision.ChoosePlayer>().single()
+        assertEquals(0, choose.player)
+        assertTrue(0 in choose.choices, "the Warlord player may choose themselves")
+        st = TestDriver.answer(st, choose, Targets.player(0))
+
+        val m1 = st.decisions.filterIsInstance<PendingDecision.Maneuver>().single()
+        assertEquals(0, m1.player, "Warlord's choice (self) performs the next maneuver")
+    }
+
+    // ------------------------------------------------------------- The Fianna
+
+    @Test
+    fun fiannaMayMoveShelteredClansByChoice() {
+        // Player 1 has 1 exposed + 1 sheltered clan and rides out with both, explicitly
+        // taking the protected one out of its Citadel (t.count = 1).
+        var st = rigged { s ->
+            s.copy(
+                territories = listOf(
+                    Territory(1, TileType.VALLEY, setOf(2), clans = mapOf(0 to 3, 1 to 2), citadels = 1),
+                    Territory(2, TileType.COVE, setOf(1), clans = mapOf(0 to 1)),
+                ),
+                playerStates = s.playerStates.mapIndexed { i, ps ->
+                    ps.copy(
+                        actionHand = emptyList(),
+                        advantageHand = emptyList(),
+                        epicHand = if (i == 1) listOf("epic_fianna") else emptyList(),
+                        reserve = 5,
+                    )
+                },
+                decisions = emptyList(),
+                clash = com.larson.inis.core.model.ClashState(
+                    territory = 1, instigator = 0,
+                    step = com.larson.inis.core.model.ClashStep.RESOLUTION,
+                    sheltered = mapOf(1 to 1),
+                    nextChooser = 1,
+                ),
+            )
+        }
+        st = com.larson.inis.core.engine.Engine.advance(st)
+
+        val m = st.decisions.filterIsInstance<PendingDecision.Maneuver>().single()
+        assertEquals(1, m.player)
+        assertTrue("epic_fianna" in m.epicManeuvers)
+
+        // Claiming both moved clans are exposed is impossible (only one is).
+        assertFailsWith<com.larson.inis.core.engine.IllegalActionException> {
+            TestDriver.answer(
+                st, m,
+                Targets(
+                    option = "epic", card = "epic_fianna",
+                    moves = listOf(com.larson.inis.core.model.ClanMove(1, 2, 2)),
+                    count = 0,
+                ),
+            )
+        }
+
+        st = TestDriver.answer(
+            st, m,
+            Targets(
+                option = "epic", card = "epic_fianna",
+                moves = listOf(com.larson.inis.core.model.ClanMove(1, 2, 2)),
+                count = 1,
+            ),
+        )
+        assertEquals(0, st.territory(1).clansOf(1))
+        assertEquals(2, st.territory(2).clansOf(1))
+        assertEquals(0, (st.clash?.sheltered?.get(1) ?: 0), "the Citadel was vacated")
+    }
+
     // ---------------------------------------------------------------- Helpers
 
     private fun issueTurn(state: GameState, player: Int): GameState {

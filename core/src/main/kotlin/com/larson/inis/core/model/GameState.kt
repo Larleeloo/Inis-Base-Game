@@ -82,7 +82,10 @@ data class DraftState(
     val packs: Map<PlayerId, List<CardId>> = emptyMap(),
     /** Answers received this stage (playerId -> cards held). */
     val picked: Map<PlayerId, List<CardId>> = emptyMap(),
-    /** 2p: cards already fully drafted in batch 0. */
+    /**
+     * Legacy (kept for old saves): 2p batch-0 cards used to be parked here; they now go
+     * straight to the players' hands so the second deal can be drafted around them.
+     */
     val banked: Map<PlayerId, List<CardId>> = emptyMap(),
 )
 
@@ -146,7 +149,12 @@ data class QueuedWindow(
 )
 
 @Serializable
-data class LogEntry(val round: Int, val text: String)
+data class LogEntry(
+    val round: Int,
+    val text: String,
+    /** The card this entry is about, if any — lets the UI offer a details view. */
+    val card: CardId? = null,
+)
 
 /**
  * Complete, serializable game state. This is the single JSON document shared through

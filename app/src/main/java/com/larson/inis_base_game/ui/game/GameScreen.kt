@@ -44,6 +44,7 @@ import com.larson.inis.core.engine.LegalActions
 import com.larson.inis.core.engine.Windows
 import com.larson.inis.core.engine.victoryConditionsMetOf
 import com.larson.inis.core.model.CardId
+import com.larson.inis.core.model.CardType
 import com.larson.inis.core.model.ClanMove
 import com.larson.inis.core.model.GameAction
 import com.larson.inis.core.model.GameState
@@ -216,6 +217,10 @@ class GameUiController(
                     targets.player?.let { add("targeting ${playerName(it)}") }
                 }
                 targets.moves?.takeIf { it.isNotEmpty() }?.let { add(movesSummary(it)) }
+                if (targets.option == "epic") {
+                    targets.count?.takeIf { it > 0 }
+                        ?.let { add("$it of them leaving the Citadels") }
+                }
                 targets.placements?.takeIf { it.isNotEmpty() }
                     ?.let { add(placementsSummary(it)) }
                 targets.cards?.takeIf { it.isNotEmpty() }
@@ -228,7 +233,32 @@ class GameUiController(
                 add("touching ${adj.joinToString { territoryName(it) }}")
             }
         }
-        return if (details.isEmpty()) "$head." else "$head, ${details.joinToString(", ")}."
+        val base = if (details.isEmpty()) "$head." else "$head, ${details.joinToString(", ")}."
+        val warning = festivalClashWarning(st, targets)
+        return if (warning == null) base else "$base\n\n$warning"
+    }
+
+    /**
+     * Warns when the confirmed play would start a clash in the Festival territory:
+     * the instigator immediately loses a clan there.
+     */
+    private fun festivalClashWarning(st: GameState?, targets: Targets): String? {
+        if (st == null || targets.option != "play") return null
+        val festivalId = st.festivalTerritory ?: return null
+        val festival = st.territories.firstOrNull { it.id == festivalId } ?: return null
+        val seat = actingSeat
+        val startsClash = when (targets.card) {
+            // Warlord and The Morrigan instigate a clash in the chosen territory outright.
+            "warlord", "epic_morrigan" -> targets.territory == festivalId
+            // Moving your own clans onto opposing clans triggers a clash there.
+            else -> festival.clans.any { (p, c) -> p != seat && c > 0 } &&
+                targets.moves.orEmpty().any { m ->
+                    m.to == festivalId && (m.owner ?: seat) == seat
+                }
+        }
+        if (!startsClash) return null
+        return "⚠ ${festival.tile.displayName} holds the Festival: starting a clash " +
+            "there immediately costs the instigator one clan."
     }
 
     private fun revealActionHand(p: PlayerId) {
@@ -253,6 +283,12 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
 
     // Territory the user asked details for by tapping it outside any selection flow.
     var detailTerritory by remember { mutableStateOf<Int?>(null) }
+
+    // Player whose public info (hand colors, reserve, tokens) is being inspected.
+    var infoSeat by remember { mutableStateOf<Int?>(null) }
+
+    // Card a tapped log entry is about.
+    var logCard by remember { mutableStateOf<CardId?>(null) }
 
     val st = state ?: return
 
@@ -325,6 +361,7 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
                 }
             },
             onToggleLog = { showLog = !showLog },
+            onPlayerTap = { infoSeat = it },
         )
 
         Box(
@@ -352,7 +389,7 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
                     if (!onBoardTap(id, st, pendingForView, ui)) detailTerritory = id
                 },
             )
-            if (showLog) LogOverlay(st, Modifier.align(Alignment.TopStart))
+            if (showLog) LogOverlay(st, Modifier.align(Alignment.TopStart)) { logCard = it }
             if (st.phase == Phase.FINISHED) WinnerOverlay(st, onExit)
             if (needHandoff) {
                 HandoffOverlay(st.players[viewSeat].name) { revealedSeat = viewSeat }
@@ -426,6 +463,18 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
         }
     }
 
+    infoSeat?.let { seat ->
+        if (seat in st.players.indices) {
+            PlayerHandDialog(st, seat) { infoSeat = null }
+        } else {
+            infoSeat = null
+        }
+    }
+
+    logCard?.let { card ->
+        CardDetailsDialog(card) { logCard = null }
+    }
+
     ui.pendingConfirmation?.let { pending ->
         AlertDialog(
             onDismissRequest = {
@@ -468,7 +517,13 @@ fun GameScreen(session: GameSession, onExit: () -> Unit) {
 // ----------------------------------------------------------------- Sections
 
 @Composable
-private fun StatusBar(st: GameState, viewSeat: Int, onExit: () -> Unit, onToggleLog: () -> Unit) {
+private fun StatusBar(
+    st: GameState,
+    viewSeat: Int,
+    onExit: () -> Unit,
+    onToggleLog: () -> Unit,
+    onPlayerTap: (Int) -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -496,7 +551,9 @@ private fun StatusBar(st: GameState, viewSeat: Int, onExit: () -> Unit, onToggle
             Surface(
                 color = playerColor(p.color),
                 shape = MaterialTheme.shapes.small,
-                modifier = Modifier.padding(end = 6.dp),
+                modifier = Modifier
+                    .padding(end = 6.dp)
+                    .clickable { onPlayerTap(i) },
             ) {
                 Text(
                     "${p.name}$marks ⛺${ps.reserve} ✋${ps.actionHand.size + ps.advantageHand.size + ps.epicHand.size}" +
@@ -590,7 +647,7 @@ private fun HandTray(
 }
 
 @Composable
-private fun LogOverlay(st: GameState, modifier: Modifier) {
+private fun LogOverlay(st: GameState, modifier: Modifier, onCardTap: (CardId) -> Unit) {
     Surface(
         color = Color(0xE6102A3D),
         modifier = modifier
@@ -601,15 +658,105 @@ private fun LogOverlay(st: GameState, modifier: Modifier) {
     ) {
         LazyColumn(Modifier.padding(8.dp), reverseLayout = true) {
             items(st.log.reversed()) { entry ->
+                val card = entry.card
                 Text(
-                    "R${entry.round} · ${entry.text}",
-                    color = Color(0xFFCFD8DC),
+                    "R${entry.round} · ${entry.text}" + if (card != null) "  ⓘ" else "",
+                    color = if (card != null) Color(0xFF80DEEA) else Color(0xFFCFD8DC),
                     fontSize = 11.sp,
-                    modifier = Modifier.padding(vertical = 1.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (card != null) Modifier.clickable { onCardTap(card) } else Modifier)
+                        .padding(vertical = 1.dp),
                 )
             }
         }
     }
+}
+
+/**
+ * Public information about a player, opened by tapping their name in the status bar:
+ * clans in reserve, tokens, and the colors of the cards in their hand. Action and Epic
+ * Tale cards show only their backs (the color is public, the face is not); Advantage
+ * cards are public knowledge and shown face up.
+ */
+@Composable
+private fun PlayerHandDialog(st: GameState, seat: Int, onClose: () -> Unit) {
+    val info = st.players[seat]
+    val ps = st.player(seat)
+    AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        title = { Text(info.name) },
+        text = {
+            Column {
+                val tokens = buildList {
+                    if (seat == st.brenn) add("♛ Brenn")
+                    if (ps.hasPretender) add("☆ Pretender")
+                    if (ps.deeds > 0) add("✪ Deeds: ${ps.deeds}")
+                }
+                Text(
+                    "Clans in reserve: ${ps.reserve}" +
+                        if (tokens.isEmpty()) "" else "   ${tokens.joinToString("   ")}",
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                val total = ps.actionHand.size + ps.advantageHand.size + ps.epicHand.size
+                Text(
+                    if (total == 0) {
+                        "Hand: no cards."
+                    } else {
+                        "Hand: $total card(s) — ${ps.actionHand.size} Action, " +
+                            "${ps.advantageHand.size} Advantage, ${ps.epicHand.size} Epic Tale"
+                    },
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (total > 0) {
+                    Row(
+                        Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(top = 6.dp),
+                    ) {
+                        repeat(ps.actionHand.size) {
+                            CardBackView(
+                                CardType.ACTION,
+                                Modifier
+                                    .width(64.dp)
+                                    .height(92.dp)
+                                    .padding(end = 4.dp),
+                            )
+                        }
+                        for (card in ps.advantageHand) {
+                            CardView(
+                                cardId = card,
+                                compact = true,
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .height(92.dp)
+                                    .padding(end = 4.dp),
+                            )
+                        }
+                        repeat(ps.epicHand.size) {
+                            CardBackView(
+                                CardType.EPIC,
+                                Modifier
+                                    .width(64.dp)
+                                    .height(92.dp)
+                                    .padding(end = 4.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        "Card backs show each card's color; the faces stay hidden. " +
+                            "Advantage cards are public and shown face up.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -774,9 +921,26 @@ private fun TerritoryDetailsDialog(st: GameState, territory: Territory, onClose:
                 if (present.isEmpty()) {
                     Text("No clans present.", fontSize = 13.sp)
                 } else {
+                    val clash = st.clash
+                    val sheltered = if (clash != null && clash.territory == territory.id) {
+                        clash.sheltered
+                    } else {
+                        emptyMap()
+                    }
                     for ((p, count) in present) {
                         val chief = if (territory.chieftain == p) "  (chieftain)" else ""
-                        Text("${st.players[p].name}: $count clan(s)$chief", fontSize = 13.sp)
+                        val hiding = sheltered[p] ?: 0
+                        val shelter = if (hiding > 0) "  — ■ $hiding sheltered in a Citadel" else ""
+                        Text("${st.players[p].name}: $count clan(s)$chief$shelter", fontSize = 13.sp)
+                    }
+                    if (sheltered.values.sum() > 0) {
+                        Text(
+                            "Sheltered clans are drawn as squares on the board and cannot " +
+                                "be attacked during this clash.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
                 }
 

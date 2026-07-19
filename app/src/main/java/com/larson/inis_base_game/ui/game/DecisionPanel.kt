@@ -299,16 +299,40 @@ private fun EpicManeuverPanel(
         }
         "epic_fianna" -> {
             val clash = state.clash ?: return
+            val inTerritory = state.territory(clash.territory).clansOf(decision.player)
+            val sheltered = clash.sheltered[decision.player] ?: 0
             MoveBuilder(
                 state = state,
                 sources = listOf(clash.territory),
                 destinations = { state.territory(clash.territory).adjacent.toList() },
-                maxTotal = state.territory(clash.territory).clansOf(decision.player),
+                maxTotal = inTerritory,
                 singleDestination = true,
                 ui = ui,
             )
+            // "Either exposed or protected": the player picks how many of the moved
+            // clans come out of their Citadels.
+            val total = ui.moves.sumOf { it.count }
+            val minShelter = maxOf(0, total - (inTerritory - sheltered))
+            val maxShelter = minOf(sheltered, total)
+            val fromShelter = ui.count.coerceIn(minShelter, maxShelter)
+            if (sheltered > 0 && total > 0) {
+                Text(
+                    "Riding out: ${total - fromShelter} exposed, $fromShelter from the Citadels.",
+                    fontSize = 12.sp,
+                )
+                Stepper(
+                    fromShelter, minShelter, maxShelter,
+                    { ui.count = it },
+                    label = "From Citadels",
+                )
+            }
             ActionButton("Ride out (Fianna)", enabled = ui.moves.isNotEmpty()) {
-                ui.answer(Targets(option = "epic", card = chosen, moves = ui.moves.toList()))
+                ui.answer(
+                    Targets(
+                        option = "epic", card = chosen, moves = ui.moves.toList(),
+                        count = if (sheltered > 0) fromShelter else null,
+                    ),
+                )
             }
         }
         "epic_battle_of_moytura" -> {

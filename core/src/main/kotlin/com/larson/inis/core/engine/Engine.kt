@@ -160,7 +160,7 @@ object Engine {
 
         // Triskel effects gather their targets through follow-up decisions.
         st = st.takeFromHand(p, card)
-        st = st.log("${st.playerName(p)} reacts with ${CardDefs[card].name}.")
+        st = st.log("${st.playerName(p)} reacts with ${CardDefs[card].name}.", card)
 
         // The played reaction replaces the head window; the window is re-offered after
         // the card resolves ("one or more Triskel cards can respond to the same action").
@@ -206,7 +206,7 @@ object Engine {
         // Resolved instantly (kept out of the reaction stack for simplicity); the client
         // shows the opponent's Epic Tale hand to this player only.
         var st = state.takeFromHand(p, "adv_moor").discardCard("adv_moor")
-        return st.log("${st.playerName(p)} peers into ${st.playerName(opponent)}'s Epic Tales (Moor).")
+        return st.log("${st.playerName(p)} peers into ${st.playerName(opponent)}'s Epic Tales (Moor).", "adv_moor")
     }
 
     // ----------------------------------------------------------------- Advance

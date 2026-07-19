@@ -24,8 +24,8 @@ internal fun require2(condition: Boolean, message: () -> String) {
 
 // --------------------------------------------------------------------- Basics
 
-internal fun GameState.log(text: String): GameState =
-    copy(log = log + LogEntry(round, text))
+internal fun GameState.log(text: String, card: CardId? = null): GameState =
+    copy(log = log + LogEntry(round, text, card))
 
 internal fun GameState.playerName(p: PlayerId): String = players[p].name
 

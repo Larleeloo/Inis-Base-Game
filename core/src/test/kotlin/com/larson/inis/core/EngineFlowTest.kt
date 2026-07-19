@@ -74,6 +74,29 @@ class EngineFlowTest {
     }
 
     @Test
+    fun twoPlayerDraftPutsFirstDealIntoHandsBeforeSecondDeal() {
+        var st = TestDriver.started(2, seed = 13L)
+        st = TestDriver.declineWindows(st)
+
+        // Batch 0: stage 0 (keep 1) then stage 1 (keep 2).
+        var guard = 0
+        while (st.draft?.batch == 0 && guard++ < 10) {
+            val d = st.decisions.filterIsInstance<PendingDecision.DraftPick>().first()
+            st = TestDriver.answer(st, d, Targets(cards = d.pack.take(d.picks)))
+        }
+
+        // The first deal's three cards sit in each hand while the second is drafted.
+        assertEquals(1, st.draft?.batch)
+        for (p in 0..1) assertEquals(3, st.player(p).actionHand.size, "player $p mid-draft hand")
+        assertTrue(st.draft!!.banked.isEmpty(), "banked is no longer used")
+
+        st = TestDriver.draftFirstCards(st)
+        st = TestDriver.declineWindows(st)
+        assertEquals(Phase.SEASON, st.phase)
+        for (p in 0..1) assertEquals(6, st.player(p).actionHand.size)
+    }
+
+    @Test
     fun brennMustOpenTheSeason() {
         val st = TestDriver.atFirstSeason(3, seed = 11L)
         val turn = st.decisions.filterIsInstance<PendingDecision.SeasonTurn>().single()

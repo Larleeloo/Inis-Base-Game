@@ -14,7 +14,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -219,16 +221,40 @@ private fun DrawScope.drawTerritory(
         drawText(gl, topLeft = Offset(center.x - gl.size.width / 2f, center.y - radius * 0.18f))
     }
 
-    // Clans: one disc per player with a count.
+    // Clans: one disc per player with a count. During a clash here, clans sheltered in
+    // Citadels are split off and drawn as squares, so hiding clans are visible at a
+    // glance (square = inside a Citadel, disc = exposed).
     val present = t.clans.filterValues { it > 0 }.toList().sortedBy { it.first }
+    val clash = state.clash
+    val sheltered = if (clash != null && clash.territory == t.id) clash.sheltered else emptyMap()
+    val chips = buildList {
+        for ((p, count) in present) {
+            val hiding = (sheltered[p] ?: 0).coerceIn(0, count)
+            if (count - hiding > 0) add(Triple(p, count - hiding, false))
+            if (hiding > 0) add(Triple(p, hiding, true))
+        }
+    }
     val discR = 11f * currentScale
-    val totalW = present.size * (discR * 2 + 4f) - 4f
+    val totalW = chips.size * (discR * 2 + 4f) - 4f
     var x = center.x - totalW / 2f + discR
     val y = center.y + radius * 0.42f
-    for ((p, count) in present) {
+    for ((p, count, hiding) in chips) {
         val pc = playerColor(state.players[p].color)
-        drawCircle(pc, discR, Offset(x, y))
-        drawCircle(Color(0x66000000), discR, Offset(x, y), style = Stroke(width = 1.5f))
+        if (hiding) {
+            val half = discR * 0.92f
+            val topLeft = Offset(x - half, y - half)
+            val square = Size(half * 2, half * 2)
+            val corner = CornerRadius(2.5f * currentScale)
+            drawRoundRect(pc, topLeft = topLeft, size = square, cornerRadius = corner)
+            drawRoundRect(
+                Color(0xCC000000),
+                topLeft = topLeft, size = square, cornerRadius = corner,
+                style = Stroke(width = 2.5f),
+            )
+        } else {
+            drawCircle(pc, discR, Offset(x, y))
+            drawCircle(Color(0x66000000), discR, Offset(x, y), style = Stroke(width = 1.5f))
+        }
         val cl = measurer.measure(
             "$count",
             TextStyle(

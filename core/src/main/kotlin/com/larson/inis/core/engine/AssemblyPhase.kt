@@ -189,7 +189,8 @@ object AssemblyPhase {
             decisions += PendingDecision.DraftPick(
                 id = id, player = p,
                 prompt = "Draft: keep $picks card${if (picks > 1) "s" else ""} and pass the rest " +
-                    "(${pack.size} in hand).",
+                    "(${pack.size} in the pack)." +
+                    if (draft.batch == 1) " Your first three drafted cards are in your hand below." else "",
                 pack = pack, picks = picks,
             )
         }
@@ -217,17 +218,15 @@ object AssemblyPhase {
         val lastStage = if (st.playerCount == 2) 1 else 2
 
         if (d.stage == lastStage) {
-            // Final stage: hand = kept cards + the pack passed to you.
-            var newBanked = d.banked
+            // Final stage: hand = kept cards + the pack passed to you. In the 2-player
+            // double draft the first deal's three cards go straight to the hand, so they
+            // stay visible while the second deal is drafted. (`banked` is only read here
+            // for saves made before that change.)
             for (p2 in 0 until st.playerCount) {
                 val passedFrom = passer(st, p2)
-                val cards = d.picked.getValue(p2) + remainders.getValue(passedFrom)
-                if (st.playerCount == 2 && d.batch == 0) {
-                    newBanked = newBanked + (p2 to cards)
-                } else {
-                    val total = (d.banked[p2] ?: emptyList()) + cards
-                    for (c in total) st = st.addToHand(p2, c)
-                }
+                val cards = (d.banked[p2] ?: emptyList()) +
+                    d.picked.getValue(p2) + remainders.getValue(passedFrom)
+                for (c in cards) st = st.addToHand(p2, c)
             }
             return if (st.playerCount == 2 && d.batch == 0) {
                 // Second batch of three.
@@ -235,7 +234,7 @@ object AssemblyPhase {
                 val packs = mapOf(0 to deck.take(3), 1 to deck.drop(3).take(3))
                 st = st.copy(
                     actionDeck = emptyList(),
-                    draft = DraftState(stage = 0, batch = 1, packs = packs, banked = newBanked),
+                    draft = DraftState(stage = 0, batch = 1, packs = packs),
                 )
                 issueDraftDecisions(st)
             } else {
