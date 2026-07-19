@@ -19,8 +19,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -198,6 +200,98 @@ private fun CardFallback(def: CardDef, compact: Boolean) {
             }
         }
     }
+}
+
+/** A face-down card: real back art when available, else the card type's color. */
+@Composable
+fun CardBackView(type: CardType, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .border(1.dp, Color(0x33000000), shape),
+    ) {
+        AssetOrFallback(
+            path = AssetPaths.cardBack(type),
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(cardTypeColor(type)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    when (type) {
+                        CardType.ACTION -> "Action"
+                        CardType.ADVANTAGE -> "Advan-\ntage"
+                        CardType.EPIC -> "Epic\nTale"
+                    },
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+/** Full details of one card: the rendered card plus its printed effect text. */
+@Composable
+fun CardDetailsDialog(cardId: CardId, onClose: () -> Unit) {
+    val def = CardDefs[cardId]
+    AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        title = { Text(def.name) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row {
+                    CardView(
+                        cardId = cardId,
+                        modifier = Modifier
+                            .width(110.dp)
+                            .height(158.dp),
+                    )
+                    Column(Modifier.padding(start = 10.dp)) {
+                        Text(
+                            when (def.type) {
+                                CardType.ACTION -> "Action card"
+                                CardType.ADVANTAGE -> "Advantage card"
+                                CardType.EPIC -> "Epic Tale card"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cardTypeColor(def.type),
+                        )
+                        if (def.mayClash) Text("May initiate a clash", fontSize = 11.sp)
+                        if (def.fourPlayerOnly) Text("4-player games only", fontSize = 11.sp)
+                    }
+                }
+                def.seasonText?.let {
+                    Text(
+                        "Season effect",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                    Text(it, fontSize = 13.sp)
+                }
+                def.triskelTrigger?.let {
+                    Text(
+                        "Triskel — $it:",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+                def.triskelText?.let { Text(it, fontSize = 13.sp) }
+            }
+        },
+    )
 }
 
 @Composable

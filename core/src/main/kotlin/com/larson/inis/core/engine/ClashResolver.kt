@@ -1,5 +1,6 @@
 package com.larson.inis.core.engine
 
+import com.larson.inis.core.data.CardDefs
 import com.larson.inis.core.model.AttackContext
 import com.larson.inis.core.model.ClanMove
 import com.larson.inis.core.model.ClashState
@@ -195,6 +196,14 @@ object ClashResolver {
             st = st.copy(clash = clash)
         }
 
+        // Warlord (b): the post-maneuver window resolves after maneuverComplete already
+        // lined up the natural next player, so the choice (which may be the Warlord
+        // player themselves) must override `current` here.
+        clash.nextChooser?.let { chosen ->
+            clash = clash.copy(current = chosen, nextChooser = null)
+            st = st.copy(clash = clash)
+        }
+
         var chooser = clash.current
         if (chooser == null || Windows.exposed(st, chooser) == 0) {
             chooser = st.turnOrder(st.nextPlayer(chooser ?: clash.instigator))
@@ -315,7 +324,10 @@ object ClashResolver {
                 require2(epicManeuverLegal(st, p, card)) { "That card cannot be played now" }
                 CardEffects.validateDeclaration(st, p, card, targets)
                 st = st.takeFromHand(p, card)
-                st = st.log("${st.playerName(p)} performs an Epic Tale maneuver.")
+                st = st.log(
+                    "${st.playerName(p)} performs an Epic Tale maneuver: ${CardDefs[card].name}.",
+                    card,
+                )
                 st = st.copy(
                     clash = clash.copy(maneuverInProgress = true, maneuverRemovals = 0),
                     playStack = st.playStack + PlayedCard(

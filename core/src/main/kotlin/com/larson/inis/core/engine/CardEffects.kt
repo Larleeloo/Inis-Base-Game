@@ -224,6 +224,18 @@ object CardEffects {
                 }
                 require2(dest in state.territory(clashTerritory).adjacent) { "Destination must be adjacent" }
                 require2(total <= state.territory(clashTerritory).clansOf(p)) { "Not enough clans" }
+                // Optional t.count: how many of the moved clans leave their Citadels
+                // ("either exposed or protected" — the player chooses which).
+                val sheltered = state.clash!!.sheltered[p] ?: 0
+                val exposedCount = state.territory(clashTerritory).clansOf(p) - sheltered
+                t.count?.let { fromShelter ->
+                    require2(fromShelter in 0..minOf(total, sheltered)) {
+                        "You have only $sheltered protected clan(s)"
+                    }
+                    require2(total - fromShelter <= exposedCount) {
+                        "You have only $exposedCount exposed clan(s)"
+                    }
+                }
             }
 
             "epic_battle_of_moytura" -> {
@@ -393,7 +405,7 @@ object CardEffects {
                         }
                     },
                 )
-                st.log("Geis! The ${CardDefs[about ?: ""].name} is ignored.")
+                st.log("Geis! The ${CardDefs[about ?: ""].name} is ignored.", about)
             }
 
             "master_craftsman" -> when (played.triskelTrigger) {
@@ -723,7 +735,7 @@ object CardEffects {
                         }
                     },
                 )
-                st.log("The Dagda intervenes! The ${CardDefs[about ?: ""].name} is ignored.")
+                st.log("The Dagda intervenes! The ${CardDefs[about ?: ""].name} is ignored.", about)
             }
 
             "epic_dagdas_cauldron" -> {
@@ -839,7 +851,7 @@ object CardEffects {
                 val about = played.aboutCard
                 if (about != null && about in st.actionDiscard) {
                     st.copy(actionDiscard = st.actionDiscard - about).addToHand(p, about)
-                        .log("Lug Samildanach reclaims the ${CardDefs[about].name}.")
+                        .log("Lug Samildanach reclaims the ${CardDefs[about].name}.", about)
                 } else {
                     st
                 }
@@ -1153,6 +1165,7 @@ object CardEffects {
                     st = st.log(
                         "${st.playerName(p)} gifts ${CardDefs[epicCard].name} to " +
                             "${st.playerName(chosen)} and gains a Deed.",
+                        epicCard,
                     )
                 }
                 st
@@ -1424,9 +1437,14 @@ object CardEffects {
         val inTerritory = st.territory(clash.territory).clansOf(p)
         require2(total in 1..inTerritory) { "Not enough clans" }
 
-        // Moving sheltered clans vacates their Citadels (exposed leave first).
-        val exposedCount = inTerritory - (clash.sheltered[p] ?: 0)
-        val fromShelter = maxOf(0, total - exposedCount)
+        // Moving sheltered clans vacates their Citadels. The player picks how many of the
+        // moved clans come out of shelter (t.count); without a choice, exposed leave first.
+        val sheltered = clash.sheltered[p] ?: 0
+        val exposedCount = inTerritory - sheltered
+        val fromShelter = t.count ?: maxOf(0, total - exposedCount)
+        require2(fromShelter in 0..minOf(total, sheltered) && total - fromShelter <= exposedCount) {
+            "Invalid split between exposed and protected clans"
+        }
         if (fromShelter > 0) {
             st = st.copy(
                 clash = clash.copy(
